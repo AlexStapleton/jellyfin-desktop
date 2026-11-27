@@ -16,6 +16,18 @@ endif()
 # windeployqt may miss Qt6Xml.dll - copy explicitly
 file(INSTALL "${QTROOT}/bin/Qt6Xml.dll" DESTINATION "${CMAKE_INSTALL_PREFIX}")
 
+# Qt WebEngine loads this module at runtime, so windeployqt's import scan misses it.
+set(WEBENGINE_DELEGATES_DIR "${QTROOT}/qml/QtWebEngine/ControlsDelegates")
+if(IS_DIRECTORY "${WEBENGINE_DELEGATES_DIR}")
+  file(INSTALL "${WEBENGINE_DELEGATES_DIR}"
+       DESTINATION "${CMAKE_INSTALL_PREFIX}/qml/QtWebEngine"
+       PATTERN "*d.dll" EXCLUDE
+       PATTERN "*.pdb" EXCLUDE
+       PATTERN "*.lib" EXCLUDE)
+else()
+  message(WARNING "Qt WebEngine ControlsDelegates not found at ${WEBENGINE_DELEGATES_DIR}; web dialogs and tooltips may be unavailable")
+endif()
+
 # on windows windeployqt doesnt install non qt libraries, let cmake do that
 # include(BundleUtilities)
 

@@ -16,6 +16,10 @@ dev\windows\run.bat
 dev\windows\test.bat
 ```
 
+### Package a portable build
+
+After building, run `dev\windows\bundle.bat` from the repository root. The portable ZIP is written to `build/`. The manually dispatched `build-windows.yml` workflow publishes it as the `windows-x64-portable` artifact.
+
 ## Prerequisites
 
 - **winget** (Windows Package Manager)
@@ -23,7 +27,7 @@ dev\windows\test.bat
 `setup.bat` installs everything else:
 - Visual Studio 2022 Build Tools (v143 toolset)
 - CMake, Ninja, 7-Zip, Inno Setup
-- aqtinstall, Qt 6.10.1
+- aqtinstall, Qt 6.9.3
 - libmpv (AVX2 + fallback), VC++ redistributable
 - MinGW, WiX (for packaging)
 
@@ -71,6 +75,6 @@ Common causes:
 
 ## Notes
 
-- Qt 6.10.1 requires VS 2022 toolset (v143) for ABI compatibility
-- Version info centralized in `common.bat`
+- Use the Qt MSVC 2022 build with the VS 2022 toolset (v143).
+- The local Qt and mpv pins in `common.bat` match the Windows workflow.
 - `run.bat` adds Qt/mpv to PATH; `bundle.bat` creates standalone packages
