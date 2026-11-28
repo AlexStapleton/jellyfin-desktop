@@ -11,6 +11,8 @@
 
 **Needs:** CAST-1 for hardware validation. Option research can run while that comparison is pending.
 
+See the [integration options and receiver proof](cast-options.md).
+
 - Review the server Web Cast player and the plugin registration and app features in [nativeshell.js](../../native/nativeshell.js). Compare a supported sender integration, a maintainable native adapter, and opening the Web client in a supported browser as a fallback. Evaluate Windows packaging, licensing and distribution, maintenance, account data handling, and compatibility with the SEC-1 contract.
 - Prove discover, start one Jellyfin title, and stop with a real receiver. Check the session ends cleanly. Record which layer owns discovery, playback commands, and session lifecycle.
 - **Done:** Record the selected approach or blocker and a review decision on whether Cast is required for the first public release. A UI-only demonstration leaves this task pending.
