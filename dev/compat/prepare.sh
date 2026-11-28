@@ -24,15 +24,20 @@ if [[ ! -e $tls/ca.pem && ! -e $tls/server.pem && ! -e $tls/server.key ]]; then
     umask 077
     openssl req -x509 -newkey rsa:2048 -sha256 -days 30 -nodes \
       -subj '/CN=Jellyfin Compatibility Test CA' \
+      -addext 'basicConstraints=critical,CA:TRUE' \
+      -addext 'keyUsage=critical,keyCertSign,cRLSign' \
+      -addext 'subjectKeyIdentifier=hash' \
       -keyout "$tls/ca.key" -out "$tls/ca.pem"
     openssl req -new -newkey rsa:2048 -nodes -subj '/CN=localhost' \
       -keyout "$tls/server.key" -out "$tls/server.csr"
-    printf '%s\n' 'subjectAltName=DNS:localhost,IP:127.0.0.1' 'extendedKeyUsage=serverAuth' > "$tls/server.ext"
+    printf '%s\n' 'subjectAltName=DNS:localhost,IP:127.0.0.1' 'extendedKeyUsage=serverAuth' \
+      'basicConstraints=critical,CA:FALSE' 'keyUsage=critical,digitalSignature,keyEncipherment' \
+      'authorityKeyIdentifier=keyid,issuer' > "$tls/server.ext"
     openssl x509 -req -sha256 -days 30 -in "$tls/server.csr" -CA "$tls/ca.pem" \
       -CAkey "$tls/ca.key" -CAcreateserial -extfile "$tls/server.ext" -out "$tls/server.pem"
   )
 fi
-openssl verify -CAfile "$tls/ca.pem" "$tls/server.pem"
+openssl verify -x509_strict -CAfile "$tls/ca.pem" "$tls/server.pem"
 
 media="$COMPAT_DIR/media"
 baseline="$media/Playback Baseline"

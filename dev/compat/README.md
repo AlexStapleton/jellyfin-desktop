@@ -27,10 +27,23 @@ Trust only the generated public CA certificate, `$COMPAT_DIR/tls/ca.pem`, in the
 1. Open each URL in a trusted browser and complete its setup wizard with a disposable account. Add a Movies library at `/media` with internet metadata providers disabled. Let the initial scan finish.
 2. Play **Playback Baseline** for H.264/AAC in MP4. Switch between the English and Spanish audio tracks and turn on the external English text subtitle. The preview has a generated picture and two tones.
 3. Use **Playback Alternate** for H.264/FLAC in MKV. Playback negotiation depends on client capabilities. Record the server dashboard outcome for each item. Lower the playback quality to exercise server transcoding and confirm the server reports it. For remux, use a client/profile that can decode the streams but needs another container.
-4. Add a licensed PGS or VobSub sample to the fixture media directory if available. The generator produces text subtitles only. Mark graphical subtitle checks pending until there is a sample.
+4. For a generated VobSub sample, install `spumux` (from dvdauthor) and ImageMagick with the DejaVu Sans font, then run `bash dev/compat/prepare-graphical.sh`. Rescan the library and select the English subtitle on **Playback Graphical**. It displays a bitmap caption near the bottom during the first 12 seconds. A licensed PGS sample can be tested separately.
 5. Sign in from a second client to check remote control and SyncPlay. Use the roadmap matrix to record results with the Desktop build revision and server version.
 
 The loopback lab is suitable for connection and playback checks. Cast needs a receiver-reachable server address with appropriate certificate trust.
+
+## Run the Desktop smoke check
+
+Run from the repository root on a Linux graphical session, after trusting the lab CA and configuring the same disposable account on both fixtures. The harness also needs the Python `websocket-client` module (`python3-websocket` on Debian). It uses a local WebEngine debug connection and a temporary Desktop profile for each fixture.
+
+```bash
+python3 dev/compat/smoke-desktop.py build/src/jellyfin-desktop --username fixture-admin
+python3 dev/compat/smoke-desktop.py build/src/jellyfin-desktop --username fixture-admin --quick-connect --transcode
+```
+
+For a headless run, prefix the command with `xvfb-run -a dbus-run-session --` and set `QT_QPA_PLATFORM=xcb`. Add `--port` when using a nondefault proxy port. The test prompts for the password. For scripted runs, provide a private password file with `--password-file`. Both fixtures still need their configured account and media libraries.
+
+The test verifies HTTPS navigation, sign-in, mpv playback advancing, the playback method reported by the server, and application exit. Use `--subtitle text` or `--subtitle graphical` to verify a selected subtitle stream. The `--close-during-playback` variant tests Linux application cleanup while playback is active. Windows driver behavior and visual subtitle rendering require separate checks.
 
 ## Stop and resume
 
