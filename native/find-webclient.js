@@ -1,11 +1,11 @@
-async function tryConnect(server) {
+async function tryConnect(server, attempt) {
     try {
         console.log("Checking connectivity to:", server);
 
         const resolvedUrl = await window.jmpCheckServerConnectivity(server);
 
         // The user may have cancelled while the check was still starting.
-        if (!isConnecting) {
+        if (connectionAttempt !== attempt) {
             return { success: false };
         }
 
@@ -25,7 +25,7 @@ async function tryConnect(server) {
     }
 }
 
-let isConnecting = false;
+let connectionAttempt = null;
 
 const conStatus = document.getElementById('status');
 const address = document.getElementById('address');
@@ -40,7 +40,7 @@ const showStatus = (text, isError = false) => {
 };
 
 const restoreForm = () => {
-    isConnecting = false;
+    connectionAttempt = null;
     title.textContent = title.getAttribute('data-original-text') || 'Server Address';
     title.style.visibility = 'visible';
     address.classList.remove('connecting');
@@ -60,19 +60,19 @@ const restoreForm = () => {
 const updateButtonState = () => {
     const hasValue = address.value.trim().length > 0;
 
-    if (!isConnecting) {
+    if (!connectionAttempt) {
         button.disabled = !hasValue;
     }
 };
 
 const cancelOnEscape = (e) => {
-    if (isConnecting && e.key === 'Escape') {
+    if (connectionAttempt && e.key === 'Escape') {
         cancelConnection();
     }
 };
 
 const startConnecting = async (server) => {
-    if (isConnecting) {
+    if (connectionAttempt) {
         return;
     }
 
@@ -85,7 +85,8 @@ const startConnecting = async (server) => {
     }
     address.value = server;
 
-    isConnecting = true;
+    const attempt = Symbol();
+    connectionAttempt = attempt;
     title.textContent = '';
     title.style.visibility = 'hidden';
     address.classList.add('connecting');
@@ -101,14 +102,14 @@ const startConnecting = async (server) => {
     document.addEventListener('keydown', cancelOnEscape);
     showStatus('Connecting to ' + server + '…');
 
-    const result = await tryConnect(server);
+    const result = await tryConnect(server, attempt);
 
     if (result.success) {
         return;
     }
 
-    // Cancelled while waiting; cancelConnection() already restored the form.
-    if (!isConnecting) {
+    // An older completion must not reset the form for a new connection.
+    if (connectionAttempt !== attempt) {
         return;
     }
 
@@ -117,10 +118,10 @@ const startConnecting = async (server) => {
 };
 
 const cancelConnection = () => {
-    if (!isConnecting) return;
+    if (!connectionAttempt) return;
 
     console.log("Cancelling connection");
-    isConnecting = false;
+    connectionAttempt = null;
 
     // Cancel C++ connectivity check and abort JS promise
     if (window.api && window.api.system) {
@@ -138,7 +139,7 @@ document.getElementById('connect-button').addEventListener('click', (e) => {
     e.preventDefault();
     e.stopPropagation();
 
-    if (isConnecting) {
+    if (connectionAttempt) {
         cancelConnection();
     } else if (!e.target.disabled) {
         startConnecting();
@@ -148,7 +149,7 @@ document.getElementById('connect-button').addEventListener('click', (e) => {
 // Form submit handler
 document.getElementById('connect-form').addEventListener('submit', (e) => {
     e.preventDefault();
-    if (!isConnecting) {
+    if (!connectionAttempt) {
         startConnecting();
     }
 });
@@ -165,7 +166,7 @@ document.addEventListener('keydown', (e) => {
     }
 
     const address = document.getElementById('address');
-    if (e.key === 'Enter' && !isConnecting && !address.disabled && address.value.trim()) {
+    if (e.key === 'Enter' && !connectionAttempt && !address.disabled && address.value.trim()) {
         e.preventDefault();
         startConnecting();
     }
