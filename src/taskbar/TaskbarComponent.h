@@ -14,7 +14,7 @@ public:
   explicit TaskbarComponent(QObject* parent = nullptr): ComponentBase(parent) {}
 
   const char* componentName() override { return "taskbar"; }
-  bool componentExport() override { return true; }
+  bool componentExport() override { return false; }
   bool componentInitialize() override { return true; }
   void componentPostInitialize() override {}
 

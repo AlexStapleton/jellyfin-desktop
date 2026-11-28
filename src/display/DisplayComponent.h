@@ -15,7 +15,7 @@ public:
   ~DisplayComponent() override;
 
   const char* componentName() override { return "display"; }
-  bool componentExport() override { return true; }
+  bool componentExport() override { return false; }
   bool componentInitialize() override;
   void componentPostInitialize() override;
 
