@@ -45,6 +45,8 @@ For a headless run, prefix the command with `xvfb-run -a dbus-run-session --` an
 
 The test verifies HTTPS navigation, sign-in, mpv playback advancing, the playback method reported by the server, and application exit. Use `--subtitle text` or `--subtitle graphical` to verify a selected subtitle stream. The `--close-during-playback` variant tests Linux application cleanup while playback is active. Windows driver behavior and visual subtitle rendering require separate checks.
 
+Use `--cancel-first` to exercise retry after cancelling a connection and `--artwork` on a build that supports native artwork behind a reverse proxy. For `--remote-control`, set **Dashboard → Playback → Resume → Minimum Resume Duration** to 10 seconds on both disposable servers. The default exceeds the length of these fixtures. The test uses a second authenticated session to pause, resume, seek, and stop, then checks the saved position.
+
 ## Stop and resume
 
 Run `docker compose -p jellyfin-compat -f dev/compat/compose.yml down` with the same environment variables. This stops the lab and keeps the fixture directory. Reuse that directory to restart with the same library and test account. Remove the test CA from the test user's trust store when finished.

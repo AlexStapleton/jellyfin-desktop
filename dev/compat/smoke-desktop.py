@@ -5,6 +5,7 @@ import argparse
 import contextlib
 import getpass
 import json
+import os
 import pathlib
 import socket
 import subprocess
@@ -64,6 +65,7 @@ class Page:
                 "expression": expression,
                 "returnByValue": True,
                 "awaitPromise": await_result,
+                "includeCommandLineAPI": True,
             },
         }))
         while True:
@@ -89,7 +91,8 @@ class Page:
         """)
 
 
-def authorize_quick_connect(url, username, password, code):
+@contextlib.contextmanager
+def fixture_session(url, username, password):
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     identity = (f'MediaBrowser Client="Desktop compatibility lab", Device="Lab authorizer", '
                 f'DeviceId="{uuid.uuid4()}", Version="1"')
@@ -106,14 +109,63 @@ def authorize_quick_connect(url, username, password, code):
     account = post("Users/AuthenticateByName", identity, {"Username": username, "Pw": password})
     authorization = f'{identity}, Token="{account["AccessToken"]}"'
     try:
-        if post("QuickConnect/Authorize?" + urllib.parse.urlencode({"code": code}), authorization) is not True:
-            raise RuntimeError("Fixture server rejected the Quick Connect authorization")
+        yield lambda path: post(path, authorization)
     finally:
         post("Sessions/Logout", authorization)
 
 
-def exercise(page, url, username, password, *, close_during_playback, quick_connect, transcode, subtitle):
+def authorize_quick_connect(url, username, password, code):
+    with fixture_session(url, username, password) as post:
+        if post("QuickConnect/Authorize?" + urllib.parse.urlencode({"code": code})) is not True:
+            raise RuntimeError("Fixture server rejected the Quick Connect authorization")
+
+
+def verify_remote_control(page, url, username, password, session_id, position, item_id):
+    route = f"Sessions/{urllib.parse.quote(session_id, safe='')}/Playing/"
+    target_session = f"""
+        (async () => {{
+            const client = window.ApiClient;
+            const sessions = await client.getSessions({{ deviceId: client.deviceId() }});
+            return sessions.find(session => session.Id === {json.dumps(session_id)});
+        }})()
+    """
+    with fixture_session(url, username, password) as post:
+        post(route + "Pause")
+        page.wait(f"({target_session}).then(session => session?.PlayState?.IsPaused === true)",
+                  "remote pause reported", await_result=True)
+        paused_position = page.js(position, await_result=True)
+        time.sleep(1)
+        if abs(page.js(position, await_result=True) - paused_position) > 250:
+            raise RuntimeError("mpv kept advancing after remote pause")
+        post(route + "Unpause")
+        page.wait(f"({position}).then(value => Number(value) > {paused_position} + 400)",
+                  "remote resume advanced playback", await_result=True)
+        post(route + "Seek?seekPositionTicks=300000000")
+        page.wait(f"({position}).then(value => Number(value) >= 29500 && Number(value) < 40000)",
+                  "remote seek reached 30 seconds", await_result=True)
+        post(route + "Stop")
+        page.wait(f"({target_session}).then(session => Boolean(session) && !session.NowPlayingItem)",
+                  "remote stop cleared the server session", await_result=True)
+        page.wait(f"""
+            (async () => {{
+                const client = window.ApiClient;
+                const item = await client.getItem(client.getCurrentUserId(), {json.dumps(item_id)});
+                return (item.UserData?.PlaybackPositionTicks ?? 0) >= 295000000;
+            }})()
+        """, "server saved a resume position after remote stop", await_result=True)
+    print(f"{url}: remote pause, resume, seek, stop, and saved position passed", flush=True)
+
+
+def exercise(page, url, username, password, *, close_during_playback, quick_connect, transcode, subtitle,
+             remote_control, cancel_first):
     page.wait('Boolean(document.querySelector("#address") && window.api?.system)', "connection screen")
+    if cancel_first:
+        page.fill("#address", f"http://127.0.0.1:{loopback_port()}/")
+        page.js('document.querySelector("#connect-form").requestSubmit()')
+        page.wait('Boolean(document.querySelector("#connect-button.cancel"))', "cancel button")
+        page.js('document.querySelector("#connect-button.cancel").click()')
+        page.wait('document.querySelector("#address")?.disabled === false', "connection form restored")
+        print(f"{url}: cancel restored the connection form", flush=True)
     page.fill("#address", url)
     page.js('document.querySelector("#connect-form").requestSubmit()')
     page.wait(
@@ -121,8 +173,10 @@ def exercise(page, url, username, password, *, close_during_playback, quick_conn
         "HTTPS navigation to the fixture",
     )
     if quick_connect:
-        page.wait('Boolean(document.querySelector(".btnQuick")?.offsetParent)', "Quick Connect button")
-        page.js('document.querySelector(".btnQuick").click()')
+        quick_button = 'Array.from(document.querySelectorAll(".btnQuick")).find(button => button.offsetParent)'
+        page.wait(f"(() => {{ const button = {quick_button}; return Boolean(button && getEventListeners(button).click?.length); }})()",
+                  "Quick Connect button")
+        page.js(f"({quick_button}).click()")
         code = page.wait(r"""
             (document.querySelector("#quickConnectAlert")?.textContent ?? document.body.innerText)
                 .match(/Enter code\s+(\d{6})\b/i)?.[1]
@@ -135,10 +189,16 @@ def exercise(page, url, username, password, *, close_during_playback, quick_conn
                 document.querySelector(".btnManual")?.click();
             }
         """)
-        page.wait('Boolean(document.querySelector("input[type=password]")?.offsetParent)', "visible login form")
-        page.fill('input[type=text]', username)
-        page.fill('input[type=password]', password)
-        page.js('document.querySelector("input[type=password]").closest("form").requestSubmit()')
+        login_selector = '.manualLoginForm:not(.hide)'
+        page.wait(f"""
+            (() => {{
+                const form = document.querySelector({json.dumps(login_selector)});
+                return Boolean(form?.offsetParent && getEventListeners(form).submit?.length);
+            }})()
+        """, "ready login form")
+        page.fill(login_selector + ' input[type=text]', username)
+        page.fill(login_selector + ' input[type=password]', password)
+        page.js(f"document.querySelector({json.dumps(login_selector)}).requestSubmit()")
     page.wait(
         'Boolean(window.ApiClient?.getCurrentUserId()) && !/login/i.test(location.hash + location.pathname)',
         "signed-in Web client",
@@ -163,19 +223,24 @@ def exercise(page, url, username, password, *, close_during_playback, quick_conn
         }})()
     """, "indexed fixture title", await_result=True)
     page.js(f'location.hash = "#/details?id=" + {json.dumps(item_id)} + "&serverId=" + window.ApiClient.serverId()')
+    page.wait(f"""
+        Array.from(document.querySelectorAll("#itemDetailPage .nameContainer"))
+            .some(heading => heading.offsetParent && heading.textContent.includes({json.dumps(title)}))
+    """, "selected fixture details page")
     play_button = """
-        Array.from(document.querySelectorAll("button.btnPlay,button[title=Play],button[aria-label=Play]"))
+        Array.from(document.querySelectorAll("#itemDetailPage button.btnPlay"))
             .find(button => button.offsetParent)
     """
     page.wait(f"Boolean({play_button})", "visible play button")
     subtitle_index = None
     if subtitle:
         subtitle_index = page.wait("""
-            Array.from(document.querySelectorAll(".selectSubtitles option"))
-                .find(option => option.value !== "" && Number(option.value) >= 0)?.value
+            Array.from(document.querySelectorAll("#itemDetailPage .selectSubtitles"))
+                .find(select => select.offsetParent)?.querySelector('option[value]:not([value="-1"]):not([value=""])')?.value
         """, f"{subtitle} subtitle option")
         page.js(f"""
-            const subtitleSelect = document.querySelector(".selectSubtitles");
+            const subtitleSelect = Array.from(document.querySelectorAll("#itemDetailPage .selectSubtitles"))
+                .find(select => select.offsetParent);
             subtitleSelect.value = {json.dumps(subtitle_index)};
             subtitleSelect.dispatchEvent(new Event("change", {{ bubbles: true }}));
         """)
@@ -189,21 +254,23 @@ def exercise(page, url, username, password, *, close_during_playback, quick_conn
     expected = "Transcode" if transcode else "DirectPlay"
     subtitle_check = (f" && session.PlayState?.SubtitleStreamIndex === {int(subtitle_index)}"
                       if subtitle_index is not None else "")
-    page.wait(f"""
+    session_id = page.wait(f"""
         (async () => {{
             const client = window.ApiClient;
             const sessions = await client.getSessions({{ deviceId: client.deviceId() }});
-            return sessions.some(session =>
+            return sessions.find(session =>
                 session.NowPlayingItem?.Id === {json.dumps(item_id)} &&
                 session.PlayState?.PlayMethod === {json.dumps(expected)}{subtitle_check}
-            );
+            )?.Id;
         }})()
     """, f"server session reporting {expected}", await_result=True)
     login = "Quick Connect" if quick_connect else "password sign-in"
     track = f" with {subtitle} subtitle selected" if subtitle else ""
     print(f"{url}: trusted HTTPS, {login}, and mpv {expected}{track} passed", flush=True)
 
-    if not close_during_playback:
+    if remote_control:
+        verify_remote_control(page, url, username, password, session_id, position, item_id)
+    elif not close_during_playback:
         page.js("window.api.player.stop()")
         time.sleep(2)
     try:
@@ -212,15 +279,17 @@ def exercise(page, url, username, password, *, close_during_playback, quick_conn
         pass  # The application can close the connection before replying.
 
 
-def smoke(binary, url, username, password, **options):
+def smoke(binary, url, username, password, *, artwork, **options):
     port = loopback_port()
     with tempfile.TemporaryDirectory(prefix="jellyfin-desktop-smoke-") as scratch:
         log = pathlib.Path(scratch) / "app.log"
         config = pathlib.Path(scratch) / "config"
+        runtime = pathlib.Path(scratch) / "runtime"
+        runtime.mkdir(mode=0o700)
         with log.open("w") as output, subprocess.Popen(
             [str(binary), "--config-dir", str(config), "--windowed", "--log-level", "debug",
              "--remote-debugging-port", f"127.0.0.1:{port}"],
-            stdout=output, stderr=subprocess.STDOUT,
+            stdout=output, stderr=subprocess.STDOUT, env={**os.environ, "XDG_RUNTIME_DIR": str(runtime)},
         ) as process:
             try:
                 endpoint = wait_for(lambda: webengine_endpoint(port), "WebEngine test endpoint", process)
@@ -232,6 +301,12 @@ def smoke(binary, url, username, password, **options):
                 if status:
                     raise RuntimeError(f"Desktop exited with status {status}")
                 print(f"{url}: clean application exit", flush=True)
+                if artwork:
+                    lines = log.read_text(errors="replace").splitlines()
+                    if not any("AlbumArtProvider:" in line and ("cache miss" in line or "cache hit" in line)
+                               and url + "Items/" in line for line in lines):
+                        raise RuntimeError("Native artwork did not arrive through the fixture prefix")
+                    print(f"{url}: native artwork loaded through the server path prefix", flush=True)
             finally:
                 if process.poll() is None:
                     process.terminate()
@@ -256,15 +331,24 @@ def main():
                         help="Use a low playback bitrate and verify the server reports Transcode")
     parser.add_argument("--subtitle", choices=("text", "graphical"),
                         help="Select a subtitle and verify the server reports the selected stream")
+    parser.add_argument("--remote-control", action="store_true",
+                        help="Control playback from a second fixture session and verify resume reporting")
+    parser.add_argument("--cancel-first", action="store_true",
+                        help="Cancel a connection attempt before connecting to each fixture")
+    parser.add_argument("--artwork", action="store_true",
+                        help="Verify that native artwork loads through the fixture's URL path prefix")
     args = parser.parse_args()
     if not args.binary.is_file():
         parser.error(f"Desktop binary does not exist: {args.binary}")
+    if args.close_during_playback and args.remote_control:
+        parser.error("Choose either --close-during-playback or --remote-control.")
     password = (args.password_file.read_text().rstrip("\r\n") if args.password_file
                 else getpass.getpass("Disposable fixture account password: "))
     for fixture in ("jf10", "jf12"):
         smoke(args.binary.resolve(), f"https://localhost:{args.port}/{fixture}/",
-              args.username, password, close_during_playback=args.close_during_playback,
-              quick_connect=args.quick_connect, transcode=args.transcode, subtitle=args.subtitle)
+              args.username, password, artwork=args.artwork, close_during_playback=args.close_during_playback,
+              quick_connect=args.quick_connect, transcode=args.transcode, subtitle=args.subtitle,
+              remote_control=args.remote_control, cancel_first=args.cancel_first)
 
 
 if __name__ == "__main__":
