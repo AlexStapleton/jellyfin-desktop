@@ -1,0 +1,124 @@
+# Jellyfin Desktop fork roadmap
+
+The first Windows preview should have a repeatable build, verified playback on Windows 11, and a documented compatibility baseline for Jellyfin Server 12.4 and 10.11.11. Security hardening and Desktop-to-Chromecast are separate workstreams. Review the Cast proof of concept before committing to a release date for that feature.
+
+Use this file as a progress tracker. Check an item when its result is verified. Record partial results or blockers under the item and link the build, issue, or PR when available. For a hardware-dependent check, record the machine, driver, app build, server version, and relevant settings.
+
+The [implementation specs](docs/specs/README.md) define task IDs, code entry points, prerequisites, and acceptance checks. Include the task ID when recording progress or opening a related PR.
+
+## Start here
+
+1. **[WIN-1](docs/specs/01-windows.md#win-1--produce-a-reproducible-x64-test-artifact)** is the first implementation task. Build the current revision on a Windows runner using the existing workflow and record the run, exact commit, dependency pins, and retrievable `windows-x64-portable` archive. If hosted CI is unavailable, use the documented local Windows build and record the same details.
+2. **[SRV-1](docs/specs/03-server.md#srv-1--set-up-repeatable-fixtures)** and **[SEC-1](docs/specs/04-security.md#sec-1--document-the-bridge-contract)** can start while the Windows artifact is being built. Set up the server fixtures and inventory the native bridge.
+3. Once the ZIP is available, use it for **WIN-2/WIN-3** package checks, **GPU-1** on the same Radeon 780M PC and title, and **SRV-2** against both server versions. Use **CAST-1** when the Windows PC and receiver are available on the same network.
+
+The first milestone is a Windows build with recorded packaging, playback, and server compatibility results. Decide whether Cast belongs in the preview independently of the baseline. A deferred decision keeps Cast work open without holding the Windows build.
+
+## Starting point
+
+- [x] Identify the starting revision as `7093013` (Jellyfin Desktop 2.1.0-pre2).
+- [x] Build on Linux, pass all four existing CTest targets, and verify that the connection screen renders.
+- [x] Confirm the reported workaround on Windows 11. Jellyfin Media Player 1.12.0 crashed in `libmpv-2.dll` on a Radeon 780M while playing from Server 12.4. The same title worked after hardware decoding was disabled. The current fork's Windows behavior still needs testing.
+
+## 1. Establish a Windows baseline
+
+- [x] Build 2.1.0-pre2 with the versions pinned in Windows CI and produce a portable test package. Record the commit, architecture, Qt version, and mpv version.
+- [x] Align the Windows setup documentation with the Qt version pinned in CI.
+- [ ] Test launch, server connection, playback, and clean exit on Windows 11. Check that the app process exits after closing the window.
+- [ ] Check the packaged WebEngine tooltips and JavaScript dialogs. Apply the deployment fix if the package is missing the runtime QML delegates, then verify the rebuilt package. [Upstream issue #1319](https://github.com/jellyfin/jellyfin-desktop/issues/1319) · [PR #1321](https://github.com/jellyfin/jellyfin-desktop/pull/1321)
+
+**WIN-1 status:** The fix branch produced a Windows x64 portable artifact. Windows source pins are Qt 6.9.3, mpv `20261108-git-55d3feb45c`, and mpvqt `2ebbd38bf65d01be9c55d673ecd43c8bb9a6fc8e`. The [official upstream portable asset](https://github.com/jellyfin/jellyfin-desktop/releases/download/v2.1.0-pre2/jellyfin-desktop-v2.1.0-pre2-windows-x64-portable.zip) at baseline revision `7093013` remains useful for comparisons. Its outer ZIP matched GitHub's published SHA-256 `17d83a6b035bd28a87e0961a78bc02abd6335b21a8e66511bcfdad9cfc785b85`.
+
+**WIN-2 status:** The upstream ZIP lacked `qml/QtWebEngine/ControlsDelegates`. The shared Windows deployment step now copies the module, and Windows CI confirms the files are in the package. The dialog smoke test on Windows is pending.
+
+**Build provenance:** The user confirmed the extracted pre2 package on Windows lacked `ToolTip.qml`. Use a fork CI artifact to check the deployment fix. The fork's public `master` points to the baseline revision.
+
+**Baseline CI run:** [Run 46084861206](https://github.com/AlexStapleton/jellyfin-desktop/actions/runs/46084861206) succeeded and published `windows-x64-portable` from `master` at `7093013`.
+
+**Fix branch CI run:** [Run 46086259113](https://github.com/AlexStapleton/jellyfin-desktop/actions/runs/46086259113) succeeded at `e0a4cdfd073c6e1b47bec40b3817147775b99509` and published `windows-x64-portable` (artifact 15239775530, published SHA-256 `850656d25a106d555e368981ef2a301159b0318abf5707700aec36f3ed50a41c`).
+
+**CI verification:** Commit `cfa32b2` adds Windows CTest, a portable ZIP contents check, and a push trigger for the fork's `codex/windows-*` branches. [Verification run 46087446979](https://github.com/AlexStapleton/jellyfin-desktop/actions/runs/46087446979) passed, including the archive check for `ControlsDelegates/qmldir` and `ToolTip.qml`. Rendering the dialogs on Windows still needs verification.
+
+**Combined preview:** `dc9d5f9` combines the packaging, bridge, and artwork changes. Linux CTest passed. The preview signed in, played a title with a text subtitle, loaded native artwork, handled remote playback commands, and exited cleanly on both fixture servers. [Windows preview run 46107493498](https://github.com/AlexStapleton/jellyfin-desktop/actions/runs/46107493498) passed Windows CTest and ZIP checks, and published `windows-x64-portable` (artifact 15247863704, published SHA-256 `54989103f98fc3e343e20fa959610cd8b9554e9eb9da36275796aa70399ea300`). Use this ZIP for the [Windows smoke check](docs/specs/01-windows.md#run-the-portable-windows-check).
+
+## 2. Verify the Radeon 780M playback case
+
+**GPU-1 baseline result:** The user reported successful playback with the official Windows x64 2.1.0-pre2 portable build on the Radeon 780M after the 1.12.0 crash. The playback overlay confirms active `d3d11va-copy` hardware decoding of H.264 at 1920×800 and 23.976 fps. The reported crash did not recur in this run. Keep this as a Windows regression case and leave GPU-2 inactive unless the crash recurs. A separate **Disabled** comparison on pre2 and the rebuilt fork retest have not been recorded.
+
+- [ ] On the same Windows PC and Server 12.4, play the same title with the same audio and subtitle tracks in the current fork. Compare hardware decoding **Copy** and **Disabled**.
+- [ ] Record the GPU driver, video codec and profile, subtitle format, server playback method, and client log around playback start.
+- [ ] If the fork crashes in **Copy** mode, keep **Disabled** as the local workaround and verify a targeted fix on the affected PC before considering a wider default change. If both modes work, keep the comparison in the Windows regression checklist.
+
+## 3. Verify server compatibility
+
+**SRV-1:** The [compatibility lab](dev/compat/README.md) starts both versions with a separate data directory per version and a TLS reverse proxy on loopback. Verified cold-start readiness, version and Web lookups over HTTPS, API sign-in, and indexing of generated titles on both versions. The fixtures include two audio tracks, external SRT, and an optional generated VobSub sample. SyncPlay requires a second interactive client.
+
+**Linux smoke, separate from the Windows matrix:** The Desktop harness verified HTTPS navigation across both path prefixes, cancel and retry, password and Quick Connect sign-in, advancing mpv playback with server-reported Direct Play and Transcode, alternate audio, and selection of text and graphical subtitle streams. A second session remotely paused, resumed, sought, and stopped playback, and the server saved the resume position on both versions. Relaunching the preview with the same profile restored the server connection and sign-in on both versions. Linux processes exited cleanly. A bitmap subtitle was visible in the headless Linux capture. The video area was black on both the baseline and candidate, so visual video rendering remains open.
+
+**Remux check:** Both fixture servers remuxed the baseline title with video and audio copied when **Always force transcode** was enabled in Desktop. The Web session reported `Transcode` for this HLS stream. The server stream-copy flags and `FFmpeg.Remux` logs confirmed both streams were copied.
+
+**Server 12 library check:** The preview displayed a fixture collection and playlist, including their media entries, in the embedded Web client. The modern Movies view applied the Spanish audio and English subtitle filters independently. Both filters kept **Playback Baseline** visible and excluded **Playback English Only**. Clearing each filter restored both titles.
+
+**SyncPlay check:** Two Desktop instances played in sync and paused and resumed together on Server 10.11.11. The Linux lab could sign in to Server 12.4 from either profile individually and could restore a saved sign-in. It did not establish two simultaneously signed-in sessions for the SyncPlay test. Group reconnect still needs testing.
+
+**SRV-3 connection retry:** [`7d09a61`](https://github.com/AlexStapleton/jellyfin-desktop/commit/7d09a61) keeps a cancelled connection attempt from resetting or navigating over a new attempt. Four controlled checks covered cancelled success and failure followed by retrying the same or a different address. Linux CTest passed, and the client successfully connected and played through both fixture prefixes after an immediate retry. [Windows build 46108474443](https://github.com/AlexStapleton/jellyfin-desktop/actions/runs/46108474443) passed and published a separate portable ZIP for this follow-up.
+
+**SRV-3 artwork fix:** [`bdce3ff`](https://github.com/AlexStapleton/jellyfin-desktop/commit/bdce3ff) keeps the Jellyfin base path in native artwork requests and Windows media-control thumbnails. Before the fix, the proxy logged 404s for image paths missing the prefix. The Linux client loaded artwork successfully through both prefixes after the fix. [Windows build 46106922818](https://github.com/AlexStapleton/jellyfin-desktop/actions/runs/46106922818) passed CTest and portable package checks and published a ZIP.
+
+Run these checks with the packaged Windows client against Server **12.4** and **10.11.11**. Record a separate result for each version. If a flow fails, compare it in Chrome against the same server to help locate the problem. [Server 12.0 release notes](https://github.com/jellyfin/jellyfin/releases/tag/v12.0)
+
+| Check | 12.4 | 10.11.11 |
+| --- | --- | --- |
+| Add server and sign in over HTTPS, including a reverse proxy with a URL path prefix | Pending | Pending |
+| Quick Connect with the server's bundled Web client | Pending | Pending |
+| Direct Play, Remux, and Transcode confirmed in the server dashboard | Pending | Pending |
+| Audio and subtitle track switching, external text subtitles, and PGS or VobSub | Pending | Pending |
+| Resume position, playback reporting, and remote control from another Jellyfin client | Pending | Pending |
+| SyncPlay pause, resume, and reconnect | Pending | Pending |
+| Server 12 library collections, playlists, and language filters in the embedded Web UI | Pending | — |
+
+- [ ] Record any failure with the client and server versions, steps to reproduce, expected and actual behavior, and a link to the relevant Desktop, Web, or Server issue.
+
+## 4. Harden the web-to-native boundary
+
+- [x] Inventory the native methods required by the bundled connection screen, server Web client, settings, and mpv playback. [Bridge inventory and proposed capability policy](docs/specs/bridge-inventory.md)
+- [ ] Keep local script launching on the native input path and verify existing shortcuts still work.
+- [ ] Limit native bridge access to the bundled connection screen and selected server. Verify that unrelated pages cannot reach native controls and that sign-in, settings, and playback still work.
+- [ ] Review the mixed-content defaults and evaluate per-server CA trust. Verify standard HTTPS and private-CA connections with certificate verification enabled. [Certificate PR #1254](https://github.com/jellyfin/jellyfin-desktop/pull/1254)
+
+**SEC-2 input slice:** [`3e92df9`](https://github.com/AlexStapleton/jellyfin-desktop/commit/3e92df9) removes script and crash method publication and replaces the Web host-command dispatcher with explicit fullscreen control. Linux tests and GUI smoke passed on both server versions, including a configured native keyboard shortcut and toggling fullscreen. [Windows run 46088741752](https://github.com/AlexStapleton/jellyfin-desktop/actions/runs/46088741752) passed. The broader origin and capability policy is still pending.
+
+**SEC-2 bridge cleanup:** [`de05ae1`](https://github.com/AlexStapleton/jellyfin-desktop/commit/de05ae1) removes the unused page-fetch method and its QML navigation handler. Linux CTest and HTTPS Quick Connect and transcoded playback passed on both fixture servers with a Content Security Policy header. [Windows build 46107069913](https://github.com/AlexStapleton/jellyfin-desktop/actions/runs/46107069913) passed and published a portable ZIP.
+
+**SEC-2 native component exports:** [`ba5fc0b`](https://github.com/AlexStapleton/jellyfin-desktop/commit/ba5fc0b) limits display, power, and taskbar to native callers. Linux CTest passed, and the live client verified that player, settings, and playback still worked on both server versions. [Windows build 46107842918](https://github.com/AlexStapleton/jellyfin-desktop/actions/runs/46107842918) passed and published a portable ZIP for this follow-up.
+
+## 5. Prove Desktop-to-Chromecast on a real receiver
+
+**CAST-2 research:** [Integration options](docs/specs/cast-options.md) cover the Chrome baseline, supported sender and native adapter options, and the receiver proof needed for a decision. Hardware testing is pending.
+
+- [ ] On the same Windows PC, server, account, and receiver, compare Chrome and Desktop. Record discovery, session start, and media playback separately. Check both server versions where available. [Desktop request #490](https://github.com/jellyfin/jellyfin-desktop/issues/490) · [Jellyfin Web report #8241](https://github.com/jellyfin/jellyfin-web/issues/8241)
+- [ ] Evaluate Windows-compatible Cast integrations and document the dependency and licensing implications. Prove discovery, play, and stop with one real receiver and a Jellyfin title.
+- [ ] Review the proof of concept and decide whether Cast belongs in the first public release or a later release.
+- [ ] If the proof supports shipping the feature, add device selection, playback controls, reconnect behavior, and clear error messages. Verify the flow on a real receiver.
+
+## 6. Release and maintain the fork
+
+**WIN-3 / REL-1 shutdown failure:** On the official 2.1.0-pre2 Windows x64 portable build, playback worked with `d3d11va-copy` on the Radeon 780M, but closing the player briefly froze the PC and produced Event ID 1000 at 3:39:25 p.m. Pacific on 2026-11-27. Windows reported `0xc0000005` in AMD's OpenGL driver `atio6axx.dll` version `32.0.31041.1004`, offset `0xB1F4E1`. The root cause is undetermined. Clean shutdown failed for this run. Track this separately from the 1.12.0 playback-start fault and from upstream #1352 unless further evidence connects them.
+
+**REL-1 shutdown candidate:** [`c5f738c`](https://github.com/AlexStapleton/jellyfin-desktop/commit/c5f738c) updates the Windows test branch to mpvqt 1.2.1 as proposed in [upstream #1313](https://github.com/jellyfin/jellyfin-desktop/pull/1313). The prior pin frees the OpenGL context in the QML item destructor. The update frees it in the renderer destructor. The static Linux build passed all four tests and played and exited successfully during active playback on both server versions. [Windows run 46088268058](https://github.com/AlexStapleton/jellyfin-desktop/actions/runs/46088268058) passed and published the candidate ZIP. The same Radeon retest is needed before calling it a fix.
+
+- [ ] Triage Windows shutdown and large-library memory usage on the preview build. Record which issues reproduce and prioritize fixes based on impact. [Shutdown #1352](https://github.com/jellyfin/jellyfin-desktop/issues/1352) · [Memory #1359](https://github.com/jellyfin/jellyfin-desktop/issues/1359)
+- [ ] Automate repeatable checks where practical. Keep manual checks for Windows packaging, the Radeon playback case, and receiver testing.
+- [ ] Review the Windows baseline and server compatibility results before publishing a preview. Include a changelog, exact build revision, tested server versions, and known limitations.
+- [ ] Run the same checks when updating from upstream, changing Qt or mpv, or adding support for a new server version.
+
+## Progress log
+
+| Date | Result | Evidence or next action |
+| --- | --- | --- |
+| 2026-11-27 | Linux baseline passed | Build, four CTest targets, and the connection screen were verified in the cloud workspace. |
+| 2026-11-27 | Old Windows client playback workaround confirmed | Disabling hardware decoding restored playback. Repeat with the current fork on the same GPU and title. |
+| 2026-11-27 | Windows 2.1.0-pre2 playback succeeded with hardware decoding | User's overlay showed `d3d11va-copy` for H.264. Keep the case for future Windows builds. |
+| 2026-11-27 | Windows 2.1.0-pre2 exit crashed after playback | Event Viewer identified the AMD OpenGL driver. Compare exiting after stopping playback with the original close, and collect the client log if it recurs. |
+| 2026-11-27 | Windows preview and separate shutdown candidate published | Both Actions runs passed Windows CTest and portable package checks. The Radeon shutdown retest is pending. |
+| 2026-11-27 | Preview exercised on Server 10.11.11 and 12.4 | Linux checks covered playback modes, remote control, reconnect, and artwork. Server 12 collection, playlist, and language filters passed. |

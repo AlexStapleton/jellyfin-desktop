@@ -1,0 +1,30 @@
+# Native bridge inventory (SEC-1)
+
+Baseline source revision `7093013`. This is a caller inventory and proposed policy. The current app has a shared WebChannel, and the proposed policy has yet to be implemented or verified.
+
+## Entrypoints
+
+- `main.cpp` obtains the channel from [webview.qml](../../src/ui/webview.qml) and passes it to [ComponentManager.cpp](../../src/core/ComponentManager.cpp). The manager registers whole QObjects selected by `componentExport()`. QML context properties are a separate call path. An invokable used exclusively by trusted QML may still be published by the current whole-object channel.
+- `webview.qml` injects the combined script at document creation in the main JavaScript world. [nativeshell.js](../../native/nativeshell.js) builds `window.api` from the channel and exposes the native plugin contract to Jellyfin Web. Test both bundled and server documents after changes to registration or injection timing.
+- [find-webclient.js](../../native/find-webclient.js) and [connectivityHelper.js](../../native/connectivityHelper.js) perform connect, cancel, and page routing through `system`. A successful connectivity probe resolves the server URL. Navigation and the WebChannel need an authoritative native record of the approved destination before access is enabled.
+
+## Proposed capabilities by caller
+
+| Object | Protocol used by bundled or server code | Proposed exposure |
+| --- | --- | --- |
+| `system` | Connection lifecycle and signals, startup handoff, update notification, trusted external links, application exit, and Web startup acknowledgment | A limited connection interface on the bundled page. A separate selected-server interface for the native shell, updates, approved external links, and Web readiness. Keep script execution, deliberate crash, native diagnostics, and raw script retrieval off both page interfaces. |
+| `settings` | Settings schema and value reads, updates, settings change signals, and bootstrap connection state | Separate connection state from preferences. Allow the selected-server UI to write only settings needed by the supported UI. Credentials and transport trust settings need a separate native path. |
+| `player` | `load`, seek, stop, pause, play, tracks, volume, playback rate, video geometry, player events, and session notifications from the mpv plugins | Selected-server interface. Preserve the existing method argument and callback contracts. Keep generic mpv commands and configuration slots internal. Review permitted media and subtitle sources separately so legitimate server-provided streams keep working. |
+| `input` | Input and media-control signals, plus fullscreen toggle from `mpvVideoPlayer.js` | Selected-server interface with explicit fullscreen rather than the general host-command dispatcher. Preserve native keyboard and mapped input through native dispatch. |
+| `window` | Cursor visibility from `nativeshell.js`. Fullscreen and related state also used by native QML | Selected-server cursor support where needed. Keep window and tray lifecycle methods in QML or native code unless a current page caller needs them. |
+| `display`, `power`, `taskbar`, optional `oesystem` | No direct callers found in the bundled JavaScript for the exported objects. Native IPC and Qt signals have their own paths. | Keep native until a supported page caller is demonstrated. `mpris` is already excluded from WebChannel registration. |
+
+Screen rendering, login, mpv audio and video, playback events, settings persistence, and keyboard shortcuts are compatibility requirements when introducing page-specific interfaces.
+
+## Input dispatch and teardown
+
+[InputComponent.cpp](../../src/input/InputComponent.cpp) maps input events into host actions. It also exposes the general `executeActions` method to JavaScript. Changing `SystemComponent` alone leaves a second route to registered host commands. Preserve locally mapped script actions behind a native-only path and replace the one bundled JavaScript caller of the general dispatcher with an explicit fullscreen capability. Cover mapped presses, releases, short and long actions, and repeat behavior when validating the change.
+
+The native origin policy should bind the selected server to its parsed scheme, host, and port. Keep the requested server base path for connection and playback. Reject unrelated top-level pages and revoke a page's access as navigation or server selection changes. Verify that callbacks from an older connection cannot restore access after cancellation or a profile switch. Keep TLS and certificate decisions native.
+
+Before introducing the complete allowlist, record a real server sign-in and playback baseline on both supported server versions. Afterward use benign local pages and ordinary application actions to verify capability availability, with a separate Windows test of profile switching and reverse-proxy paths.
