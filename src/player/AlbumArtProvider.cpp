@@ -2,6 +2,7 @@
 #include "system/SystemComponent.h"
 #include "settings/SettingsComponent.h"
 #include "core/ProfileManager.h"
+#include "utils/Utils.h"
 
 #include <QNetworkAccessManager>
 #include <QNetworkDiskCache>
@@ -134,7 +135,7 @@ QString AlbumArtProvider::extractArtworkUrl(const QVariantMap& metadata, const Q
 
       if (!albumId.isEmpty() && !imageTag.isEmpty())
       {
-        artUrl.setPath(QString("/Items/%1/Images/Primary").arg(albumId));
+        artUrl = Utils::jellyfinApiUrl(baseUrl, QString("/Items/%1/Images/Primary").arg(albumId));
         query.addQueryItem("tag", imageTag);
         query.addQueryItem("maxWidth", "512");
         artUrl.setQuery(query);
@@ -150,7 +151,7 @@ QString AlbumArtProvider::extractArtworkUrl(const QVariantMap& metadata, const Q
 
       if (!itemId.isEmpty() && !imageTag.isEmpty())
       {
-        artUrl.setPath(QString("/Items/%1/Images/Primary").arg(itemId));
+        artUrl = Utils::jellyfinApiUrl(baseUrl, QString("/Items/%1/Images/Primary").arg(itemId));
         query.addQueryItem("tag", imageTag);
         query.addQueryItem("maxWidth", "512");
         artUrl.setQuery(query);
@@ -167,7 +168,7 @@ QString AlbumArtProvider::extractArtworkUrl(const QVariantMap& metadata, const Q
 
       if (!seriesId.isEmpty() && !imageTag.isEmpty())
       {
-        artUrl.setPath(QString("/Items/%1/Images/Primary").arg(seriesId));
+        artUrl = Utils::jellyfinApiUrl(baseUrl, QString("/Items/%1/Images/Primary").arg(seriesId));
         query.addQueryItem("tag", imageTag);
         query.addQueryItem("maxWidth", "512");
         artUrl.setQuery(query);
@@ -182,7 +183,7 @@ QString AlbumArtProvider::extractArtworkUrl(const QVariantMap& metadata, const Q
 
       if (!seasonId.isEmpty() && !imageTag.isEmpty())
       {
-        artUrl.setPath(QString("/Items/%1/Images/Primary").arg(seasonId));
+        artUrl = Utils::jellyfinApiUrl(baseUrl, QString("/Items/%1/Images/Primary").arg(seasonId));
         query.addQueryItem("tag", imageTag);
         query.addQueryItem("maxWidth", "512");
         artUrl.setQuery(query);
@@ -198,7 +199,7 @@ QString AlbumArtProvider::extractArtworkUrl(const QVariantMap& metadata, const Q
 
       if (!itemId.isEmpty() && !imageTag.isEmpty())
       {
-        artUrl.setPath(QString("/Items/%1/Images/Primary").arg(itemId));
+        artUrl = Utils::jellyfinApiUrl(baseUrl, QString("/Items/%1/Images/Primary").arg(itemId));
         query.addQueryItem("tag", imageTag);
         query.addQueryItem("maxWidth", "512");
         artUrl.setQuery(query);
@@ -216,7 +217,7 @@ QString AlbumArtProvider::extractArtworkUrl(const QVariantMap& metadata, const Q
 
       if (!itemId.isEmpty() && !imageTag.isEmpty())
       {
-        artUrl.setPath(QString("/Items/%1/Images/Primary").arg(itemId));
+        artUrl = Utils::jellyfinApiUrl(baseUrl, QString("/Items/%1/Images/Primary").arg(itemId));
         query.addQueryItem("tag", imageTag);
         query.addQueryItem("maxWidth", "512");
         artUrl.setQuery(query);
@@ -231,7 +232,7 @@ QString AlbumArtProvider::extractArtworkUrl(const QVariantMap& metadata, const Q
 
       if (!itemId.isEmpty() && !imageTag.isEmpty())
       {
-        artUrl.setPath(QString("/Items/%1/Images/Backdrop/0").arg(itemId));
+        artUrl = Utils::jellyfinApiUrl(baseUrl, QString("/Items/%1/Images/Backdrop/0").arg(itemId));
         query.addQueryItem("tag", imageTag);
         query.addQueryItem("maxWidth", "512");
         artUrl.setQuery(query);
@@ -249,7 +250,7 @@ QString AlbumArtProvider::extractArtworkUrl(const QVariantMap& metadata, const Q
 
       if (!itemId.isEmpty() && !imageTag.isEmpty())
       {
-        artUrl.setPath(QString("/Items/%1/Images/Primary").arg(itemId));
+        artUrl = Utils::jellyfinApiUrl(baseUrl, QString("/Items/%1/Images/Primary").arg(itemId));
         query.addQueryItem("tag", imageTag);
         query.addQueryItem("maxWidth", "512");
         artUrl.setQuery(query);

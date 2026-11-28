@@ -348,7 +348,7 @@ void PlayerComponent::queueMedia(const QString& url, const QVariantMap& options,
   m_mpv->command( command);
 
   QVariantMap jellyfinMetadata = metadata["metadata"].toMap();
-  QUrl jellyfinBaseUrl = qurl.adjusted(QUrl::RemovePath | QUrl::RemoveQuery);
+  QUrl jellyfinBaseUrl = Utils::playbackServerBaseUrl(qurl, QUrl(metadata.value("serverAddress").toString()));
   emit onMetaData(jellyfinMetadata, jellyfinBaseUrl);
 
   // Request album art from the provider

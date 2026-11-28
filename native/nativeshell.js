@@ -36,6 +36,13 @@ const getPlugins = () => {
 
 const plugins = getPlugins();
 
+window.jmpPlaybackServerAddress = (item) => {
+    const client = window.ApiClient;
+    return item?.ServerId && client?.serverId?.() === item.ServerId
+        ? client.serverAddress()
+        : '';
+};
+
 // Plugins are bundled, return class directly
 for (const plugin of plugins) {
     window[plugin] = () => {

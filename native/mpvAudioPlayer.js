@@ -93,7 +93,8 @@ class mpvAudioPlayer {
 
                 window.api.player.load(val,
                     { startMilliseconds: ms, autoplay: true },
-                    {type: 'music', headers: {'User-Agent': jmpInfo.userAgent}, metadata: options.item, media: {}},
+                    {type: 'music', headers: {'User-Agent': jmpInfo.userAgent}, metadata: options.item,
+                        media: {}, serverAddress: window.jmpPlaybackServerAddress(options.item)},
                     '#1',
                     '',
                     resolve);
