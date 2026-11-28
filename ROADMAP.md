@@ -99,9 +99,11 @@ Run these checks with the packaged Windows client against Server **12.4**. Windo
 
 **CAST-1 partial result:** The combined Windows build showed **No cast targets available**. The standalone probe on the same PC discovered Den TV, connected, signed in to Jellyfin, found the chosen movie, and launched the Jellyfin receiver. The TV showed **Ready to Cast** and the movie did not start. Playback and stop still need verification. [Probe instructions](https://github.com/AlexStapleton/jellyfin-desktop/tree/codex/cast-probe/dev/cast)
 
-**CAST probe follow-up:** `c4c56ad` sends the same JSON string format and Identify command used by Jellyfin Web and reports whether commands were written to the Cast connection. The updated probe needs a real receiver retest. [Windows probe build](https://github.com/AlexStapleton/jellyfin-desktop/actions/runs/46122198147)
+**CAST probe follow-up:** `c4c56ad` added Jellyfin Web's Identify command and a socket write result. The later wire comparison found an extra layer of JSON quoting in this revision. [Windows probe build](https://github.com/AlexStapleton/jellyfin-desktop/actions/runs/46122198147)
 
 **CAST probe retest:** Den TV stayed on **Ready to Cast**. The probe wrote `Identify` and `PlayNow` and timed out waiting for `playbackstart`. The `bf15ca6` diagnostic build checks the server's CORS preflights for the official Jellyfin receiver origin, reports standard Cast media state on failure, and can load Google's public sample on the Default Media Receiver. The real receiver and server checks remain open. [Diagnostic build](https://github.com/AlexStapleton/jellyfin-desktop/actions/runs/46122719922) · [Google Cast reference sender](https://github.com/googlecast/CastVideos-chrome)
+
+**CAST wire review:** `fb20830` restores a single JSON document on the wire and tests the encoded Cast frame. The original probe also used one JSON document and stalled, so the extra quoting cannot explain the original failure. The stable receiver fetches the item's metadata from Jellyfin before it shows **Loading** and can fail at that step without sending an error to the probe. [Failure analysis](docs/specs/cast-options.md#ready-to-cast-with-no-playback) · [Probe build](https://github.com/AlexStapleton/jellyfin-desktop/actions/runs/46167389967)
 
 **CAST-2 research:** [Integration options](docs/specs/cast-options.md) cover the Chrome baseline, supported sender and native adapter options, and the receiver proof needed for a decision.
 
