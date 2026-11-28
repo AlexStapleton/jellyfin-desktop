@@ -22,3 +22,10 @@
 
 - Run the four existing tests. Smoke launch, sign-in, play, stop, and close. Check that the app exits and its WebEngine child processes are cleaned up. Keep the artifact and test host identifiable.
 - **Done:** The roadmap records CTest and installed or portable application results separately. Send shutdown failures to REL-1.
+
+### Run the portable Windows check
+
+1. Download `windows-x64-portable` from the run linked in the roadmap. Extract the GitHub artifact and the application ZIP inside it into a new folder. Find `Jellyfin Desktop.exe` beside the `portable` marker. Each extracted build stores its test profile beside the executable.
+2. Launch the app, connect to Server 12.4, and play a known title. Open **Playback Info** from the player controls and record the hardware decoder and playback method. Stop playback using the player controls, then close the window. If the app is configured to minimize to the tray, exit from its tray menu.
+3. Check Task Manager for `Jellyfin Desktop.exe` and its `QtWebEngineProcess.exe` children. If there is a freeze or crash, note the approximate time and save the corresponding Windows **Application Error** event and client log. The portable client log is in `data/profiles/<profile-id>/logs` next to the executable.
+4. Record the Actions run, server version, GPU and driver, title codec, and whether closing after stopping playback exited normally. Use a separate folder for the mpvqt shutdown candidate so its portable profile stays independent of the preview.

@@ -12,6 +12,7 @@
 
 - Verify add server, cancel and retry, sign-in, Quick Connect, and profile reconnect. For a connection failure, follow [find-webclient.js](../../native/find-webclient.js) and [connectivityHelper.js](../../native/connectivityHelper.js) into [SystemComponent.cpp](../../src/system/SystemComponent.cpp), which resolves the URL and requests `/System/Info/Public`.
 - Verify direct play, remux, and transcode in the server dashboard, then audio/subtitle selection, resume, remote control, and SyncPlay. Trace Desktop's device profile in [nativeshell.js](../../native/nativeshell.js) and stream options in [mpvVideoPlayer.js](../../native/mpvVideoPlayer.js) and [mpvAudioPlayer.js](../../native/mpvAudioPlayer.js). Check Server 12 library features through the server-supplied Web client.
+- For Server 12, add two fixture titles to a collection and a playlist. Open each in Desktop and confirm the media list. In the modern Movies view, apply the Spanish audio and English subtitle filters one at a time. **Playback Baseline** should remain visible and **Playback English Only** should be excluded.
 - **Done:** Every row has a result or a specific blocker for each applicable version. The result identifies the artifact tested.
 
 ## SRV-3 — Isolate and fix compatibility failures
