@@ -274,14 +274,6 @@ Window
       forceActiveFocus()
       mainWindow.reloadWebClient.connect(reload)
 
-      // Handle CSP workaround from C++
-      components.system.pageContentReady.connect(function(html, finalUrl, hadCSP) {
-        if (hadCSP) {
-          console.log("CSP workaround: navigating to", finalUrl);
-          web.url = finalUrl;
-        }
-      })
-
       var nativeshell =
       {
         sourceCode: components.system.getNativeShellScript(),

@@ -60,35 +60,3 @@ window.jmpCheckServerConnectivity = (() => {
 
     return checkFunc;
 })();
-
-window.jmpFetchPage = (() => {
-    let fetchInProgress = false;
-
-    return async function(url) {
-        if (fetchInProgress) {
-            throw new Error('Page fetch already in progress');
-        }
-
-        // Wait for API
-        let attempts = 0;
-        while (!window.api && attempts < 50) {
-            await new Promise(resolve => setTimeout(resolve, 100));
-            attempts++;
-        }
-        if (!window.api) {
-            throw new Error('WebChannel not available');
-        }
-
-        fetchInProgress = true;
-
-        return new Promise((resolve, reject) => {
-            const handler = (html, finalUrl, hadCSP) => {
-                window.api.system.pageContentReady.disconnect(handler);
-                fetchInProgress = false;
-                resolve({ html, finalUrl, hadCSP });
-            };
-            window.api.system.pageContentReady.connect(handler);
-            window.api.system.fetchPageForCSPWorkaround(url);
-        });
-    };
-})();

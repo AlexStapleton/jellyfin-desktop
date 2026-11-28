@@ -60,9 +60,6 @@ public:
 
   Q_INVOKABLE QString getNativeShellScript();
 
-  Q_INVOKABLE void fetchPageForCSPWorkaround(QString url);
-  Q_SIGNAL void pageContentReady(QString html, QString finalUrl, bool hadCSP);
-
   Q_INVOKABLE void checkForUpdates();
 
   // called by the web-client when everything is properly inited

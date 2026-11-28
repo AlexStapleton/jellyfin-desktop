@@ -678,67 +678,6 @@ QString SystemComponent::getNativeShellScript()
 }
 
 /////////////////////////////////////////////////////////////////////////////////////////
-void SystemComponent::fetchPageForCSPWorkaround(QString url)
-{
-  qDebug() << "fetchPageForCSPWorkaround:" << url;
-
-  QNetworkRequest request(url);
-  request.setHeader(QNetworkRequest::UserAgentHeader, getUserAgent());
-  request.setRawHeader("Cache-Control", "no-cache");
-
-  // Configure SSL settings
-  QSslConfiguration sslConfig = request.sslConfiguration();
-  if (SettingsComponent::Get().ignoreSSLErrors()) {
-    qDebug() << "fetchPageForCSPWorkaround: ignoring SSL errors";
-    sslConfig.setPeerVerifyMode(QSslSocket::VerifyNone);
-  }
-  request.setSslConfiguration(sslConfig);
-
-  QNetworkReply* reply = m_networkManager->get(request);
-
-  // Handle SSL errors if ignoreSSLErrors is enabled
-  if (SettingsComponent::Get().ignoreSSLErrors()) {
-    connect(reply, QOverload<const QList<QSslError>&>::of(&QNetworkReply::sslErrors),
-            this, [reply](const QList<QSslError>& errors) {
-      qDebug() << "fetchPageForCSPWorkaround: ignoring SSL errors:" << errors;
-      reply->ignoreSslErrors();
-    });
-  }
-
-  connect(reply, &QNetworkReply::finished, this, [this, reply, url]() {
-    if (reply->error() == QNetworkReply::NoError) {
-      QByteArray rawData = reply->readAll();
-      QString html = QString::fromUtf8(rawData);
-      QString finalUrl = reply->url().toString();
-      bool hadCSP = false;
-
-      // Check for CSP headers
-      QList<QByteArray> headerList = reply->rawHeaderList();
-      for (const QByteArray& header : headerList) {
-        QString headerName = QString::fromUtf8(header);
-        if (headerName.toLower() == "content-security-policy" ||
-            headerName.toLower() == "content-security-policy-report-only") {
-          hadCSP = true;
-          QString headerValue = QString::fromUtf8(reply->rawHeader(header));
-          qInfo() << "CSP header detected:" << headerName << "=" << headerValue.left(100);
-        }
-      }
-
-      if (hadCSP) {
-        qInfo() << "CSP workaround: applying for" << url;
-      } else {
-        qDebug() << "No CSP detected for" << url;
-      }
-
-      emit pageContentReady(html, finalUrl, hadCSP);
-    } else {
-      qCritical() << "fetchPageForCSPWorkaround: fetch failed:" << reply->errorString();
-    }
-    reply->deleteLater();
-  });
-}
-
-/////////////////////////////////////////////////////////////////////////////////////////
 void SystemComponent::checkForUpdates()
 {
 #ifndef DISABLE_UPDATE_CHECK
