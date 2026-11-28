@@ -14,8 +14,8 @@ Jellyfin Web loads Google's sender SDK and waits for the host's Cast capability.
 
 ## Proof to run before choosing an implementation
 
-1. On the same Windows PC and receiver network, record the Chrome browser target list, Jellyfin Web target list, and Desktop target list. Use the same server, account, and generated media or another known-good H.264/AAC title.
-2. If Chrome and Jellyfin Web work, use one candidate sender with a disposable account and one authorized receiver. Verify discovery, start the Jellyfin receiver session, play the title, and stop. Record receiver reachability of the server address. A generic video cast does not establish that Jellyfin auth, playback reporting, or its receiver work.
+1. On the same Windows PC and receiver network, record the Desktop target list and use the standalone probe to test discovery. Record the Chrome browser and Jellyfin Web target lists when Chrome is available. [Probe instructions](https://github.com/AlexStapleton/jellyfin-desktop/tree/codex/cast-probe/dev/cast)
+2. Use the probe with a disposable account and one authorized receiver. Verify discovery, start the Jellyfin receiver session, play a known-good H.264/AAC title, and stop. Record receiver reachability of the server address. A generic video cast does not establish that Jellyfin auth, playback reporting, or its receiver work.
 3. Verify that ending the Cast session restores local playback. Check failures for receiver loss, unreachable server, and logout or server switch. Keep Cast control messages, test credentials, and tokens out of diagnostic output.
 4. Record the Windows dependency footprint, licensing review, and user flow. Use the results to decide whether to implement a native adapter or keep a browser handoff.
 

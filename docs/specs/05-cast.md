@@ -4,7 +4,7 @@
 
 **Needs:** WIN-1, a Windows machine on the receiver's network, and a test Jellyfin account. Use SRV-1 fixtures when the receiver can reach them.
 
-- Compare Chrome's own Cast UI, the Jellyfin Web target list in Chrome, and the target list in Desktop. Record discovery, session start, playback, and stop separately. Test 12.4 first and repeat on 10.11.11 when available. Capture the receiver model, network arrangement, and whether the receiver can reach the server URL.
+- Record discovery, session start, playback, and stop separately. Start with Server 12.4. When Chrome is available, compare its Cast UI and Jellyfin Web's target list with Desktop. If Chrome is unavailable, use the standalone Windows probe to compare discovery and test the Jellyfin receiver directly. Capture the receiver model, network arrangement, and whether the receiver can reach the server URL. [Probe instructions](https://github.com/AlexStapleton/jellyfin-desktop/tree/codex/cast-probe/dev/cast)
 - **Done:** The results distinguish a receiver or network issue, a Jellyfin Web issue, and the missing Desktop sender capability. Link [Desktop #490](https://github.com/jellyfin/jellyfin-desktop/issues/490) or [Web #8241](https://github.com/jellyfin/jellyfin-web/issues/8241) where relevant.
 
 ## CAST-2 — Choose an integration through a receiver proof

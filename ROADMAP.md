@@ -97,11 +97,11 @@ Run these checks with the packaged Windows client against Server **12.4**. Windo
 
 ## 5. Prove Desktop-to-Chromecast on a real receiver
 
-**CAST-1 partial result:** The user can cast YouTube to the receiver. The combined Windows build showed **No cast targets available**, so receiver discovery failed in Desktop and session start and playback were untested. The next comparison is casting from Jellyfin Web in Chrome on the same Windows PC against Server 12.4.
+**CAST-1 partial result:** The user can cast YouTube to the receiver. The combined Windows build showed **No cast targets available**. The next check uses a standalone Windows sender probe to test discovery and Jellyfin playback on the receiver network. Chrome is unavailable on the test PC. [Probe instructions](https://github.com/AlexStapleton/jellyfin-desktop/tree/codex/cast-probe/dev/cast)
 
 **CAST-2 research:** [Integration options](docs/specs/cast-options.md) cover the Chrome baseline, supported sender and native adapter options, and the receiver proof needed for a decision.
 
-- [ ] On the same Windows PC, server, account, and receiver, compare Chrome and Desktop. Record discovery, session start, and media playback separately. Start with the available Server 12.4. [Desktop request #490](https://github.com/jellyfin/jellyfin-desktop/issues/490) · [Jellyfin Web report #8241](https://github.com/jellyfin/jellyfin-web/issues/8241)
+- [ ] On the same Windows PC and receiver network, check whether the standalone probe discovers the target Desktop missed. Record discovery, session start, playback, and stop separately against Server 12.4. Compare against Jellyfin Web in Chrome when available. [Desktop request #490](https://github.com/jellyfin/jellyfin-desktop/issues/490) · [Jellyfin Web report #8241](https://github.com/jellyfin/jellyfin-web/issues/8241)
 - [ ] Evaluate Windows-compatible Cast integrations and document the dependency and licensing implications. Prove discovery, play, and stop with one real receiver and a Jellyfin title.
 - [ ] Review the proof of concept and decide whether Cast belongs in the first public release or a later release.
 - [ ] If the proof supports shipping the feature, add device selection, playback controls, reconnect behavior, and clear error messages. Verify the flow on a real receiver.
