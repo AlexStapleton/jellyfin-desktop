@@ -97,7 +97,9 @@ Run these checks with the packaged Windows client against Server **12.4**. Windo
 
 ## 5. Prove Desktop-to-Chromecast on a real receiver
 
-**CAST-2 research:** [Integration options](docs/specs/cast-options.md) cover the Chrome baseline, supported sender and native adapter options, and the receiver proof needed for a decision. Hardware testing is pending.
+**CAST-1 partial result:** The user can cast YouTube to the receiver. The combined Windows build showed **No cast targets available**, so receiver discovery failed in Desktop and session start and playback were untested. The next comparison is casting from Jellyfin Web in Chrome on the same Windows PC against Server 12.4.
+
+**CAST-2 research:** [Integration options](docs/specs/cast-options.md) cover the Chrome baseline, supported sender and native adapter options, and the receiver proof needed for a decision.
 
 - [ ] On the same Windows PC, server, account, and receiver, compare Chrome and Desktop. Record discovery, session start, and media playback separately. Start with the available Server 12.4. [Desktop request #490](https://github.com/jellyfin/jellyfin-desktop/issues/490) · [Jellyfin Web report #8241](https://github.com/jellyfin/jellyfin-web/issues/8241)
 - [ ] Evaluate Windows-compatible Cast integrations and document the dependency and licensing implications. Prove discovery, play, and stop with one real receiver and a Jellyfin title.
