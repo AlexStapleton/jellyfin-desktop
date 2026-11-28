@@ -1,0 +1,37 @@
+# Jellyfin Server compatibility fixtures
+
+This lab starts the official Jellyfin 10.11.11 and 12.4 images with separate configuration, a shared read-only media library, and an HTTPS reverse proxy. It publishes one loopback port. Run it on the same machine as the client under test. For Windows, the shell commands can run in WSL with Docker Desktop integration. Verify that Windows can reach the WSL-hosted port before recording results.
+
+## Start the lab
+
+Requires Bash, Docker Compose, FFmpeg with libx264 and AAC, OpenSSL, curl, and Python 3. Run from the repository root. Choose a dedicated fixture directory outside the repository and leave it out of commits. It holds the test CA private key, server data, and media.
+
+```bash
+export COMPAT_DIR="$(mktemp -d)"
+bash dev/compat/prepare.sh
+docker compose -p jellyfin-compat -f dev/compat/compose.yml up -d --wait --wait-timeout 120
+bash dev/compat/check.sh
+```
+
+Reuse the printed or saved directory path in later shells. Set `COMPAT_PORT` consistently if 18443 is already in use. The health check confirms the API versions and the bundled Web entry points through HTTPS with certificate verification enabled. Initial database migration may take a few seconds.
+
+| Server | Connection URL |
+| --- | --- |
+| 10.11.11 | `https://localhost:18443/jf10/` |
+| 12.4 | `https://localhost:18443/jf12/` |
+
+Trust only the generated public CA certificate, `$COMPAT_DIR/tls/ca.pem`, in the test user's certificate store. On Windows use the current-user **Trusted Root Certification Authorities** store while testing, then remove that CA by its matching thumbprint after the lab. Keep the private key local. Leave application certificate verification enabled.
+
+## Set up the library and test account
+
+1. Open each URL in a trusted browser and complete its setup wizard with a disposable account. Add a Movies library at `/media` with internet metadata providers disabled. Let the initial scan finish.
+2. Play **Playback Baseline** for H.264/AAC in MP4. Switch between the English and Spanish audio tracks and turn on the external English text subtitle. The preview has a generated picture and two tones.
+3. Use **Playback Alternate** for H.264/FLAC in MKV. Playback negotiation depends on client capabilities. Record the server dashboard outcome for each item. Lower the playback quality to exercise server transcoding and confirm the server reports it. For remux, use a client/profile that can decode the streams but needs another container.
+4. Add a licensed PGS or VobSub sample to the fixture media directory if available. The generator produces text subtitles only. Mark graphical subtitle checks pending until there is a sample.
+5. Sign in from a second client to check remote control and SyncPlay. Use the roadmap matrix to record results with the Desktop build revision and server version.
+
+The loopback lab is suitable for connection and playback checks. Cast needs a receiver-reachable server address with appropriate certificate trust.
+
+## Stop and resume
+
+Run `docker compose -p jellyfin-compat -f dev/compat/compose.yml down` with the same environment variables. This stops the lab and keeps the fixture directory. Reuse that directory to restart with the same library and test account. Remove the test CA from the test user's trust store when finished.
