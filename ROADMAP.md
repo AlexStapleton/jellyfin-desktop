@@ -97,12 +97,15 @@ Run these checks with the packaged Windows client against Server **12.4**. Windo
 
 ## 5. Prove Desktop-to-Chromecast on a real receiver
 
-**CAST-1 partial result:** The combined Windows build showed **No cast targets available**. On the same Windows PC, the standalone probe's `--discover-only` run found one receiver, **Den TV**. The user can already cast YouTube to it. Connection, Jellyfin playback, and stop still need to be tested with the probe. [Probe instructions](https://github.com/AlexStapleton/jellyfin-desktop/tree/codex/cast-probe/dev/cast)
+**CAST-1 partial result:** The combined Windows build showed **No cast targets available**. The standalone probe on the same PC discovered Den TV, connected, signed in to Jellyfin, found the chosen movie, and launched the Jellyfin receiver. The TV showed **Ready to Cast** and the movie did not start. Playback and stop still need verification. [Probe instructions](https://github.com/AlexStapleton/jellyfin-desktop/tree/codex/cast-probe/dev/cast)
+
+**CAST probe follow-up:** `c4c56ad` sends the same JSON string format and Identify command used by Jellyfin Web and reports whether commands were written to the Cast connection. The updated probe needs a real receiver retest. [Windows probe build](https://github.com/AlexStapleton/jellyfin-desktop/actions/runs/46122198147)
 
 **CAST-2 research:** [Integration options](docs/specs/cast-options.md) cover the Chrome baseline, supported sender and native adapter options, and the receiver proof needed for a decision.
 
 - [x] Verify that the standalone Windows probe discovers the target Desktop missed.
-- [ ] Verify receiver launch, Jellyfin playback, and stop against Server 12.4. Compare against Jellyfin Web in Chrome when available. [Desktop request #490](https://github.com/jellyfin/jellyfin-desktop/issues/490) · [Jellyfin Web report #8241](https://github.com/jellyfin/jellyfin-web/issues/8241)
+- [x] Verify the probe connects and launches the Jellyfin receiver.
+- [ ] Verify Jellyfin playback and stop against Server 12.4. Compare against Jellyfin Web in Chrome when available. [Desktop request #490](https://github.com/jellyfin/jellyfin-desktop/issues/490) · [Jellyfin Web report #8241](https://github.com/jellyfin/jellyfin-web/issues/8241)
 - [ ] Evaluate Windows-compatible Cast integrations and document the dependency and licensing implications. Prove discovery, play, and stop with one real receiver and a Jellyfin title.
 - [ ] Review the proof of concept and decide whether Cast belongs in the first public release or a later release.
 - [ ] If the proof supports shipping the feature, add device selection, playback controls, reconnect behavior, and clear error messages. Verify the flow on a real receiver.
