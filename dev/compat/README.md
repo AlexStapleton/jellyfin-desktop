@@ -13,7 +13,7 @@ docker compose -p jellyfin-compat -f dev/compat/compose.yml up -d --wait --wait-
 bash dev/compat/check.sh
 ```
 
-Reuse the printed or saved directory path in later shells. Set `COMPAT_PORT` consistently if 18443 is already in use. The health check confirms the API versions and the bundled Web entry points through HTTPS with certificate verification enabled. Initial database migration may take a few seconds.
+Reuse the saved directory path in later shells. Set `COMPAT_PORT` consistently if 18443 is already in use. The readiness check waits for a successful API response because the container may report healthy while the initial database migration is running. It confirms the API versions and the bundled Web entry points through HTTPS with certificate verification enabled.
 
 | Server | Connection URL |
 | --- | --- |

@@ -8,6 +8,7 @@ check() {
   local path=$1 version=$2 base response
   base="https://localhost:$port/$path"
   response=$(curl --noproxy localhost --fail --silent --show-error --max-time 10 \
+    --retry 60 --retry-delay 2 --retry-max-time 120 --retry-connrefused \
     --cacert "$COMPAT_DIR/tls/ca.pem" "$base/System/Info/Public")
   python3 -c 'import json, sys
 response = json.load(sys.stdin)
