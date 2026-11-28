@@ -98,11 +98,8 @@ public:
 
   void registerHostCommand(const QString& command, QObject* receiver, const char* slot);
   void registerHostCommand(const QString& command, std::function<void(void)> function);
+  void registerNativeHostCommand(const QString& command, std::function<void(const QString&)> function);
 
-  // Called by web to actually execute pending actions. This is done in reaction
-  // to hostInput(). The actions parameter contains a list of actions which
-  // should be actually dispatched.
-  Q_INVOKABLE void executeActions(const QStringList& actions);
   void cancelAutoRepeat();
   void sendAction(const QString action);
 
@@ -134,9 +131,11 @@ private Q_SLOTS:
 private:
   explicit InputComponent(QObject *parent = nullptr);
   bool addInput(InputBase* base);
-  void handleAction(const QString& action);
+  void dispatchMappedActions(const QStringList& actions, bool forwardToWeb, bool repeating = false);
+  bool handleHostAction(const QString& action, bool forwardToWeb, bool repeating);
 
   QHash<QString, ReceiverSlot*> m_hostCommands;
+  QHash<QString, std::function<void(const QString&)>> m_nativeHostCommands;
   QList<InputBase*> m_inputs;
   InputMapping* m_mappings;
 

@@ -119,8 +119,8 @@ void SystemComponent::crashApp()
 /////////////////////////////////////////////////////////////////////////////////////////
 void SystemComponent::componentPostInitialize()
 {
-  InputComponent::Get().registerHostCommand("crash!", this, "crashApp");
-  InputComponent::Get().registerHostCommand("script", this, "runUserScript");
+  InputComponent::Get().registerNativeHostCommand("crash!", [this](const QString&) { crashApp(); });
+  InputComponent::Get().registerNativeHostCommand("script", [this](const QString& script) { runUserScript(script); });
 }
 
 ///////////////////////////////////////////////////////////////////////////////////////////////////

@@ -1,4 +1,5 @@
 #include <QDebug>
+#include <utility>
 #include "InputComponent.h"
 #include "settings/SettingsComponent.h"
 #include "system/SystemComponent.h"
@@ -66,7 +67,7 @@ bool InputComponent::addInput(InputBase* base)
     if (!m_autoRepeatActions.isEmpty())
     {
       qDebug() << "Emit input action (autorepeat):" << m_autoRepeatActions;
-      emit hostInput(m_autoRepeatActions);
+      dispatchMappedActions(m_autoRepeatActions, /*forwardToWeb=*/true, /*repeating=*/true);
     }
 
     m_autoRepeatTimer->setInterval(AUTOREPEAT_MSEC);
@@ -104,7 +105,7 @@ bool InputComponent::componentInitialize()
 }
 
 /////////////////////////////////////////////////////////////////////////////////////////
-void InputComponent::handleAction(const QString& action)
+bool InputComponent::handleHostAction(const QString& action, bool forwardToWeb, bool repeating)
 {
   if (action.startsWith("host:"))
   {
@@ -117,6 +118,18 @@ void InputComponent::handleAction(const QString& action)
       argList.pop_front();
       hostArguments = argList.join(" ");
     }
+
+    const auto nativeCommand = m_nativeHostCommands.constFind(hostCommand);
+    if (nativeCommand != m_nativeHostCommands.cend())
+    {
+      // A held key should not repeatedly start a native script.
+      if (!repeating)
+        nativeCommand.value()(hostArguments);
+      return true;
+    }
+
+    if (forwardToWeb)
+      return false;
 
     qDebug() << "Got host command:" << hostCommand << "arguments:" << hostArguments;
     if (m_hostCommands.contains(hostCommand))
@@ -156,7 +169,9 @@ void InputComponent::handleAction(const QString& action)
     {
       qWarning() << "No such host command:" << hostCommand;
     }
+    return true;
   }
+  return false;
 }
 
 ///////////////////////////////////////////////////////////////////////////////////////////////////
@@ -183,7 +198,7 @@ void InputComponent::remapInput(const QString &source, const QString &keycode, I
       m_currentLongPressAction.clear();
 
       qDebug() << "Emit input action (" + type + "):" << action;
-      emit hostInput(QStringList{action});
+      dispatchMappedActions(QStringList{action}, /*forwardToWeb=*/true);
     }
 
     return;
@@ -228,26 +243,21 @@ void InputComponent::remapInput(const QString &source, const QString &keycode, I
       && SettingsComponent::Get().value(SETTINGS_SECTION_MAIN, "enableInputRepeat").toBool())
     m_autoRepeatTimer->start(INITAL_AUTOREPEAT_MSEC);
 
-  if (!queuedActions.isEmpty())
-  {
-    if (SystemComponent::Get().isWebClientConnected())
-    {
-      qDebug() << "Emit input action:" << queuedActions;
-      emit hostInput(queuedActions);
-    }
-    else
-    {
-      qDebug() << "Web Client has not connected, handling input in host instead.";
-      executeActions(queuedActions);
-    }
-  }
+  dispatchMappedActions(queuedActions, SystemComponent::Get().isWebClientConnected());
 }
 
 /////////////////////////////////////////////////////////////////////////////////////////
-void InputComponent::executeActions(const QStringList& actions)
+void InputComponent::dispatchMappedActions(const QStringList& actions, bool forwardToWeb, bool repeating)
 {
-  for (auto action : actions)
-    handleAction(action);
+  QStringList webActions;
+  for (const auto& action : actions)
+  {
+    if (!handleHostAction(action, forwardToWeb, repeating) && forwardToWeb)
+      webActions.append(action);
+  }
+
+  if (!webActions.isEmpty())
+    emit hostInput(webActions);
 }
 
 /////////////////////////////////////////////////////////////////////////////////////////
@@ -317,6 +327,12 @@ void InputComponent::registerHostCommand(const QString& command, std::function<v
   recvSlot->m_function = function;
   qDebug() << "Adding host command:" << qPrintable(command) << "mapped to anonymous function";
   m_hostCommands.insert(command, recvSlot);
+}
+
+/////////////////////////////////////////////////////////////////////////////////////////
+void InputComponent::registerNativeHostCommand(const QString& command, std::function<void(const QString&)> function)
+{
+  m_nativeHostCommands.insert(command, std::move(function));
 }
 
 /////////////////////////////////////////////////////////////////////////////////////////

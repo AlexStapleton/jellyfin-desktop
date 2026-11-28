@@ -58,8 +58,6 @@ public:
 
   Q_INVOKABLE void openExternalUrl(const QString& url);
 
-  Q_INVOKABLE void runUserScript(QString script);
-
   Q_INVOKABLE QString getNativeShellScript();
 
   Q_INVOKABLE void fetchPageForCSPWorkaround(QString url);
@@ -107,8 +105,6 @@ public:
 
   inline QString authenticationToken() { return m_authenticationToken; }
 
-  Q_INVOKABLE void crashApp();
-
   void updateScale(qreal scale);
 
   QSslConfiguration getSSLConfiguration();
@@ -123,6 +119,8 @@ signals:
 
 private:
   explicit SystemComponent(QObject* parent = nullptr);
+  void runUserScript(QString script);
+  void crashApp();
   static QMap<QString, QString> networkInterfaces();
 
   bool platformIsWindows() const { return m_platformType == platformTypeWindows; }

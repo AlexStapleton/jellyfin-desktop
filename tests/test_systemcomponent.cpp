@@ -1,5 +1,7 @@
 #include <QtTest/QtTest>
+#include "../src/input/InputComponent.h"
 #include "../src/system/SystemComponent.h"
+#include "../src/ui/WindowManager.h"
 
 class TestSystemComponent : public QObject
 {
@@ -8,6 +10,7 @@ class TestSystemComponent : public QObject
 private slots:
   void testExtractBaseUrl_data();
   void testExtractBaseUrl();
+  void testNativeInputBridgeBoundary();
 };
 
 void TestSystemComponent::testExtractBaseUrl_data()
@@ -144,6 +147,14 @@ void TestSystemComponent::testExtractBaseUrl()
   QString result = SystemComponent::extractBaseUrl(input);
 
   QCOMPARE(result, expected);
+}
+
+void TestSystemComponent::testNativeInputBridgeBoundary()
+{
+  QVERIFY(SystemComponent::staticMetaObject.indexOfMethod("runUserScript(QString)") < 0);
+  QVERIFY(SystemComponent::staticMetaObject.indexOfMethod("crashApp()") < 0);
+  QVERIFY(InputComponent::staticMetaObject.indexOfMethod("executeActions(QStringList)") < 0);
+  QVERIFY(WindowManager::staticMetaObject.indexOfSlot("toggleFullscreen()") >= 0);
 }
 
 QTEST_APPLESS_MAIN(TestSystemComponent)
