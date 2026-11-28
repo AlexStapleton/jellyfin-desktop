@@ -7,6 +7,7 @@ from getpass import getpass
 import json
 import logging
 from queue import Empty, Queue
+from threading import Event
 from time import monotonic, sleep
 from urllib.error import HTTPError
 from urllib.parse import urlencode, urlsplit
@@ -93,12 +94,35 @@ class Receiver(BaseController):
         super().__init__(NAMESPACE, supporting_app_id=app_id, app_must_match=True)
         self.events = Queue()
 
-    def receive_message(self, _message, data):
-        if isinstance(data, str):
-            try:
+    def send_command(self, context, command, options):
+        # Jellyfin Web passes a JSON string to the Cast sender SDK, which
+        # serializes it again as the custom channel payload.
+        payload = json.dumps({**context, "command": command, "options": options})
+        complete = Event()
+        sent = False
+
+        def on_write(written, _response):
+            nonlocal sent
+            sent = written
+            complete.set()
+
+        self.send_message(payload, no_add_request_id=True, callback_function=on_write)
+        if not complete.wait(5) or not sent:
+            raise ProbeError(f"Could not write {command} to the Cast connection.")
+        print(f"Sent {command} to the Cast connection.")
+
+    def receive_message(self, message, data):
+        # PyChromecast only decodes top-level objects. Read back the original
+        # Cast payload when the receiver responds with a JSON string instead.
+        if not data:
+            data = message.payload_utf8
+        try:
+            for _ in range(2):
+                if not isinstance(data, str):
+                    break
                 data = json.loads(data)
-            except ValueError:
-                return False
+        except ValueError:
+            return False
         if not isinstance(data, dict):
             return False
         event = data.get("type")
@@ -166,13 +190,12 @@ def test_playback(cast, api, user, server_id, version, item):
         else:
             raise ProbeError("The Jellyfin receiver did not open its Cast message channel.")
         print("Jellyfin receiver launched.")
-        controller.send_message({
-            **context, "command": "PlayNow", "options": {"items": [stub], "startPositionTicks": 0},
-        }, no_add_request_id=True)
+        controller.send_command(context, "Identify", {})
+        controller.send_command(context, "PlayNow", {"items": [stub], "startPositionTicks": 0})
         controller.wait_for("playbackstart")
         print("Receiver reported playback started. Check the TV for picture and sound.")
         input("Press Enter to stop playback: ")
-        controller.send_message({**context, "command": "Stop", "options": {}}, no_add_request_id=True)
+        controller.send_command(context, "Stop", {})
         controller.wait_for("playbackstop", timeout=15)
         print("Receiver reported playback stopped.")
     finally:

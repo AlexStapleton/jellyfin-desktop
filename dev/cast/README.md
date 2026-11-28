@@ -18,7 +18,8 @@ reach the receiver and the Jellyfin server.
    the test session afterward.
 
 Report the last stage that succeeded and any short error message printed by
-the probe. The probe sends session credentials to the selected Jellyfin
+the probe. After sending `PlayNow`, the probe waits up to 35 seconds for the
+receiver to report playback. The probe sends session credentials to the selected Jellyfin
 receiver, as Jellyfin Web does. It never prints the token or message payload.
 
 To run the source instead, use Python 3.12 and install
