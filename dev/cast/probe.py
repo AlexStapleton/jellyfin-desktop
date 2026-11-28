@@ -99,9 +99,10 @@ class Receiver(BaseController):
         self.events = Queue()
 
     def send_command(self, context, command, options):
-        # Jellyfin Web passes a JSON string to the Cast sender SDK, which
-        # serializes it again as the custom channel payload.
-        payload = json.dumps({**context, "command": command, "options": options})
+        # Chromium writes the Web sender's JSON string directly to payload_utf8.
+        # PyChromecast encodes its argument, so pass the object here to produce
+        # the same single JSON document on the wire.
+        payload = {**context, "command": command, "options": options}
         complete = Event()
         sent = False
 

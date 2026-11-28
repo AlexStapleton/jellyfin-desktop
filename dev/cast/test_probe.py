@@ -1,12 +1,13 @@
 import json
 from contextlib import redirect_stdout
 from io import StringIO
+from struct import unpack
 from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from pychromecast.generated.cast_channel_pb2 import CastMessage
-from pychromecast.socket_client import _dict_from_message_payload
+from pychromecast.socket_client import SocketClient, _dict_from_message_payload
 
 from probe import NAMESPACE, RECEIVER_ORIGIN, ProbeError, Receiver, check_receiver_preflight
 
@@ -15,23 +16,32 @@ class ReceiverTest(unittest.TestCase):
     def setUp(self):
         self.receiver = Receiver("ABCDEF01")
 
-    def test_sends_jellyfin_web_string_payload(self):
-        def send(payload, *, callback_function, no_add_request_id):
-            self.assertTrue(no_add_request_id)
-            self.assertIsInstance(payload, str)
-            self.assertEqual(json.loads(payload), {
-                "serverAddress": "https://example.test/jellyfin",
-                "command": "PlayNow",
-                "options": {"items": [{"Id": "item"}]},
-            })
-            callback_function(True, None)
+    def test_serializes_one_json_object_on_the_receiver_channel(self):
+        client = SocketClient(cast_type="cast", tries=1, timeout=5, retry_wait=1,
+                              services=set(), zconf=None)
+        self.addCleanup(client.selector.close)
+        for sock in client.socketpair:
+            self.addCleanup(sock.close)
+        client.socket = Mock()
+        client.connecting = False
+        client.app_namespaces = [NAMESPACE]
+        client.destination_id = "receiver-transport"
+        client.receiver_controller.status = SimpleNamespace(app_id="ABCDEF01")
+        client.register_handler(self.receiver)
 
-        with patch.object(self.receiver, "send_message", side_effect=send):
-            self.receiver.send_command(
-                {"serverAddress": "https://example.test/jellyfin"},
-                "PlayNow",
-                {"items": [{"Id": "item"}]},
-            )
+        self.receiver.send_command({"serverAddress": "https://example.test/jellyfin"},
+                                   "PlayNow", {"items": [{"Id": "item"}]})
+
+        frame = client.socket.sendall.call_args.args[0]
+        self.assertEqual(unpack(">I", frame[:4])[0], len(frame[4:]))
+        message = CastMessage.FromString(frame[4:])
+        self.assertEqual(message.namespace, NAMESPACE)
+        self.assertEqual(message.destination_id, "receiver-transport")
+        self.assertEqual(json.loads(message.payload_utf8), {
+            "serverAddress": "https://example.test/jellyfin",
+            "command": "PlayNow",
+            "options": {"items": [{"Id": "item"}]},
+        })
 
     def test_reports_failed_socket_write(self):
         def send(payload, *, callback_function, no_add_request_id):
