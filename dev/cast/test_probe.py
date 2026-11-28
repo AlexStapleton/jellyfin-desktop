@@ -1,11 +1,14 @@
 import json
+from contextlib import redirect_stdout
+from io import StringIO
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
 from pychromecast.generated.cast_channel_pb2 import CastMessage
 from pychromecast.socket_client import _dict_from_message_payload
 
-from probe import NAMESPACE, ProbeError, Receiver
+from probe import NAMESPACE, RECEIVER_ORIGIN, ProbeError, Receiver, check_receiver_preflight
 
 
 class ReceiverTest(unittest.TestCase):
@@ -56,3 +59,31 @@ class ReceiverTest(unittest.TestCase):
     def test_times_out_without_receiver_response(self):
         with self.assertRaisesRegex(ProbeError, "did not report playbackstart"):
             self.receiver.wait_for("playbackstart", timeout=0)
+
+
+class PreflightTest(unittest.TestCase):
+    def check(self, allowed_headers):
+        from contextlib import nullcontext
+
+        def open_request(request, *, timeout):
+            self.assertEqual(request.get_method(), "OPTIONS")
+            self.assertEqual(request.get_header("Origin"), RECEIVER_ORIGIN)
+            self.assertIsNone(request.get_header("Authorization"))
+            return nullcontext(SimpleNamespace(headers={
+                "Access-Control-Allow-Origin": RECEIVER_ORIGIN,
+                "Access-Control-Allow-Headers": allowed_headers,
+                "Access-Control-Allow-Methods": "GET, POST",
+            }))
+
+        api = SimpleNamespace(url="https://example.test/jellyfin",
+                              opener=SimpleNamespace(open=open_request))
+        output = StringIO()
+        with redirect_stdout(output):
+            check_receiver_preflight(api, "item")
+        return output.getvalue()
+
+    def test_reports_receiver_origin_and_headers_allowed(self):
+        self.assertEqual(self.check("Authorization, Content-Type").count(": allowed."), 2)
+
+    def test_wildcard_does_not_allow_authorization(self):
+        self.assertEqual(self.check("*").count("missing allowance for request headers."), 2)

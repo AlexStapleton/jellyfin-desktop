@@ -16,12 +16,16 @@ from uuid import uuid4
 
 import pychromecast
 from pychromecast import IDLE_APP_ID
+from pychromecast.config import APP_MEDIA_RECEIVER
 from pychromecast.controllers import BaseController
 from pychromecast.error import PyChromecastError
 
 
 NAMESPACE = "urn:x-cast:com.connectsdk"
 ITEM_FIELDS = ("Id", "Name", "Type", "MediaType", "IsFolder")
+RECEIVER_ORIGIN = "https://apps.jellyfin.org"
+REFERENCE_VIDEO = ("https://storage.googleapis.com/cpe-sample-media/content/"
+                   "big_buck_bunny/prog/big_buck_bunny_prog.mp4")
 
 
 class ProbeError(Exception):
@@ -167,6 +171,89 @@ def media_item(api, user_id, search):
     return choose(items, "title")
 
 
+def check_receiver_preflight(api, item_id):
+    checks = ((f"Items/{item_id}", "GET", {"authorization"}),
+              (f"Items/{item_id}/PlaybackInfo", "POST", {"authorization", "content-type"}))
+    for route, method, headers in checks:
+        request = Request(f"{api.url}/{route}", method="OPTIONS", headers={
+            "Origin": RECEIVER_ORIGIN,
+            "Access-Control-Request-Method": method,
+            "Access-Control-Request-Headers": ",".join(sorted(headers)),
+        })
+        try:
+            with api.opener.open(request, timeout=10) as response:
+                allowed_origin = response.headers.get("Access-Control-Allow-Origin")
+                allowed_methods = response.headers.get("Access-Control-Allow-Methods", "")
+                allowed_headers = response.headers.get("Access-Control-Allow-Headers", "")
+        except HTTPError as error:
+            print(f"Receiver CORS preflight for {method}: HTTP {error.code}.")
+            continue
+        except OSError:
+            print(f"Receiver CORS preflight for {method}: server could not be reached from this PC.")
+            continue
+
+        methods = {value.strip().upper() for value in allowed_methods.split(",")}
+        allowed = {value.strip().lower() for value in allowed_headers.split(",")}
+        # Authorization must be named explicitly even when other headers use '*'.
+        origin_ok = allowed_origin in (RECEIVER_ORIGIN, "*")
+        methods_ok = method in methods or "*" in methods
+        headers_ok = "authorization" in allowed and (headers <= allowed or "*" in allowed)
+        if origin_ok and methods_ok and headers_ok:
+            print(f"Receiver CORS preflight for {method}: allowed.")
+        else:
+            missing = [label for label, ok in (("origin", origin_ok), ("method", methods_ok),
+                                                ("request headers", headers_ok)) if not ok]
+            print(f"Receiver CORS preflight for {method}: missing allowance for {', '.join(missing)}.")
+
+
+def show_media_status(cast):
+    if not cast.media_controller.is_active:
+        print("No standard Cast media channel is active.")
+        return
+    received = Event()
+
+    def on_status(success, _response):
+        if success:
+            received.set()
+
+    try:
+        cast.media_controller.update_status(callback_function=on_status)
+        if received.wait(5):
+            status = cast.media_controller.status
+            if status and status.player_state in ("BUFFERING", "IDLE", "PAUSED", "PLAYING", "LOADING"):
+                print(f"Standard Cast media status: {status.player_state}.")
+                if status.idle_reason in ("CANCELLED", "ERROR", "FINISHED", "INTERRUPTED"):
+                    print(f"Standard Cast idle reason: {status.idle_reason}.")
+                return
+    except PyChromecastError:
+        pass
+    print("No standard Cast media state reported.")
+
+
+def test_reference_media(cast):
+    print("Testing Google's public sample video with the Default Media Receiver.")
+    controller = cast.media_controller
+    try:
+        cast.start_app(APP_MEDIA_RECEIVER)
+        controller.play_media(REFERENCE_VIDEO, "video/mp4", stream_type="BUFFERED")
+        deadline = monotonic() + 35
+        while monotonic() < deadline:
+            status = controller.status
+            if status and status.player_state == "PLAYING":
+                print("The Default Media Receiver reported PLAYING. Check the TV for picture and sound.")
+                input("Press Enter to stop the sample: ")
+                controller.stop()
+                return
+            if status and status.idle_reason == "ERROR":
+                break
+            sleep(0.2)
+        show_media_status(cast)
+        raise ProbeError("The Default Media Receiver did not play Google's sample video.")
+    finally:
+        if cast.app_id == APP_MEDIA_RECEIVER:
+            cast.quit_app()
+
+
 def test_playback(cast, api, user, server_id, version, item):
     app_id = user.get("Configuration", {}).get("CastReceiverId")
     if not app_id:
@@ -192,7 +279,11 @@ def test_playback(cast, api, user, server_id, version, item):
         print("Jellyfin receiver launched.")
         controller.send_command(context, "Identify", {})
         controller.send_command(context, "PlayNow", {"items": [stub], "startPositionTicks": 0})
-        controller.wait_for("playbackstart")
+        try:
+            controller.wait_for("playbackstart")
+        except ProbeError:
+            show_media_status(cast)
+            raise
         print("Receiver reported playback started. Check the TV for picture and sound.")
         input("Press Enter to stop playback: ")
         controller.send_command(context, "Stop", {})
@@ -206,7 +297,7 @@ def test_playback(cast, api, user, server_id, version, item):
                 print("Could not close the Jellyfin receiver app. End the session on the receiver.")
 
 
-def run(discover_only):
+def run(discover_only, reference_media):
     print("Looking for Cast receivers on this network…", flush=True)
     casts, browser = pychromecast.get_chromecasts(tries=1, timeout=5)
     try:
@@ -225,6 +316,9 @@ def run(discover_only):
             print("Connected to the selected receiver.")
             if cast.app_id not in (None, IDLE_APP_ID):
                 raise ProbeError("The receiver is in use. End its current cast and retry.")
+            if reference_media:
+                test_reference_media(cast)
+                return
             api = Jellyfin(server_url(input("Jellyfin server base URL: ")))
             info = api.request("System/Info/Public")
             username = input("Disposable Jellyfin account: ").strip()
@@ -232,6 +326,7 @@ def run(discover_only):
                 raise ProbeError("A Jellyfin username is required.")
             with api.sign_in(username, getpass("Jellyfin password: ")) as (user, server_id):
                 item = media_item(api, user["Id"], input("Search for a title: ").strip())
+                check_receiver_preflight(api, item["Id"])
                 if cast.app_id not in (None, IDLE_APP_ID):
                     raise ProbeError("The receiver is now in use. End its current cast and retry.")
                 test_playback(cast, api, user, server_id, info["Version"], item)
@@ -243,11 +338,13 @@ def run(discover_only):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--discover-only", action="store_true", help="List receivers without launching an app")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--discover-only", action="store_true", help="List receivers without launching an app")
+    mode.add_argument("--reference-media", action="store_true", help="Cast Google's public sample without Jellyfin")
     args = parser.parse_args()
     logging.disable(logging.CRITICAL)
     try:
-        run(args.discover_only)
+        run(args.discover_only, args.reference_media)
     except (EOFError, KeyboardInterrupt):
         print("\nCast probe ended.")
         return 1

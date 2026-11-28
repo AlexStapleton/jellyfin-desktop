@@ -19,8 +19,16 @@ reach the receiver and the Jellyfin server.
 
 Report the last stage that succeeded and any short error message printed by
 the probe. After sending `PlayNow`, the probe waits up to 35 seconds for the
-receiver to report playback. The probe sends session credentials to the selected Jellyfin
-receiver, as Jellyfin Web does. It never prints the token or message payload.
+receiver to report playback. It checks the server's browser-style CORS
+preflights from this PC and asks for standard Cast media state on failure.
+These preflights do not test the receiver's own network connection.
+The probe sends session credentials to the selected Jellyfin receiver,
+as Jellyfin Web does. It never prints the token or message payload.
+
+If playback stalls, run `& '.\Jellyfin Cast Probe.exe' --reference-media`
+from PowerShell in the extracted folder. This asks the Default Media Receiver
+to play Google's public reference video without contacting Jellyfin or
+using your Jellyfin account. Report whether the video plays on the same TV.
 
 To run the source instead, use Python 3.12 and install
 `dev/cast/requirements.txt` in a virtual environment. Run
