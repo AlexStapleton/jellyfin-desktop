@@ -12,6 +12,7 @@
 #include "input/InputComponent.h"
 #include "settings/SettingsComponent.h"
 #include "settings/SettingsSection.h"
+#include "utils/Utils.h"
 
 using namespace ABI::Windows::Foundation;
 using namespace ABI::Windows::Media;
@@ -349,6 +350,9 @@ void TaskbarComponentWin::setVideoMeta(const QVariantMap& meta)
 /////////////////////////////////////////////////////////////////////////////////////////
 void TaskbarComponentWin::setThumbnail(const QVariantMap& meta, QUrl baseUrl)
 {
+  if (baseUrl.isEmpty())
+    return;
+
   QString imgUrl;
   HRESULT hr;
 
@@ -359,7 +363,7 @@ void TaskbarComponentWin::setThumbnail(const QVariantMap& meta, QUrl baseUrl)
     auto imgTag = images["Primary"].toString();
     QUrlQuery query;
     query.addQueryItem("tag", imgTag);
-    baseUrl.setPath("/Items/" + itemId + "/Images/Primary");
+    baseUrl = Utils::jellyfinApiUrl(baseUrl, "/Items/" + itemId + "/Images/Primary");
     baseUrl.setQuery(query);
     imgUrl = baseUrl.toString();
   }
@@ -371,7 +375,7 @@ void TaskbarComponentWin::setThumbnail(const QVariantMap& meta, QUrl baseUrl)
     auto imgTag = meta["AlbumPrimaryImageTag"].toString();
     QUrlQuery query;
     query.addQueryItem("tag", imgTag);
-    baseUrl.setPath("/Items/" + itemId + "/Images/Primary");
+    baseUrl = Utils::jellyfinApiUrl(baseUrl, "/Items/" + itemId + "/Images/Primary");
     baseUrl.setQuery(query);
     imgUrl = baseUrl.toString();
   }

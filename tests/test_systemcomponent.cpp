@@ -2,6 +2,7 @@
 #include "../src/input/InputComponent.h"
 #include "../src/system/SystemComponent.h"
 #include "../src/ui/WindowManager.h"
+#include "../src/utils/Utils.h"
 
 class TestSystemComponent : public QObject
 {
@@ -11,6 +12,8 @@ private slots:
   void testExtractBaseUrl_data();
   void testExtractBaseUrl();
   void testNativeInputBridgeBoundary();
+  void testPlaybackArtworkUrl_data();
+  void testPlaybackArtworkUrl();
 };
 
 void TestSystemComponent::testExtractBaseUrl_data()
@@ -156,6 +159,47 @@ void TestSystemComponent::testNativeInputBridgeBoundary()
   QVERIFY(SystemComponent::staticMetaObject.indexOfMethod("fetchPageForCSPWorkaround(QString)") < 0);
   QVERIFY(InputComponent::staticMetaObject.indexOfMethod("executeActions(QStringList)") < 0);
   QVERIFY(WindowManager::staticMetaObject.indexOfSlot("toggleFullscreen()") >= 0);
+}
+
+void TestSystemComponent::testPlaybackArtworkUrl_data()
+{
+  QTest::addColumn<QString>("stream");
+  QTest::addColumn<QString>("server");
+  QTest::addColumn<QString>("expected");
+
+  QTest::newRow("reverse proxy with encoded prefix")
+    << "https://example.test:8443/my%20server/Videos/id/stream.mp4?api_key=fixture"
+    << "https://example.test:8443/my%20server/"
+    << "https://example.test:8443/my%20server/Items/id/Images/Primary";
+  QTest::newRow("explicit default port")
+    << "https://example.test/jellyfin/Audio/id/universal"
+    << "https://example.test:443/jellyfin?ignore=1#ignored"
+    << "https://example.test/jellyfin/Items/id/Images/Primary";
+  QTest::newRow("root server")
+    << "http://example.test/Videos/id/stream.mp4"
+    << "http://example.test/"
+    << "http://example.test/Items/id/Images/Primary";
+  QTest::newRow("different server origin")
+    << "https://example.test/Videos/id/stream.mp4"
+    << "https://other.test/jellyfin"
+    << "https://example.test/Items/id/Images/Primary";
+  QTest::newRow("no server metadata")
+    << "https://example.test/Videos/id/stream.mp4?api_key=fixture"
+    << ""
+    << "https://example.test/Items/id/Images/Primary";
+  QTest::newRow("local playback")
+    << "file:///media/test.mp4"
+    << "https://example.test/"
+    << "";
+}
+
+void TestSystemComponent::testPlaybackArtworkUrl()
+{
+  QFETCH(QString, stream);
+  QFETCH(QString, server);
+  QFETCH(QString, expected);
+  const QUrl base = Utils::playbackServerBaseUrl(QUrl(stream), QUrl(server));
+  QCOMPARE(Utils::jellyfinApiUrl(base, "/Items/id/Images/Primary"), QUrl(expected));
 }
 
 QTEST_APPLESS_MAIN(TestSystemComponent)

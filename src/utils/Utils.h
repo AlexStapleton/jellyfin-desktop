@@ -59,6 +59,8 @@ namespace Utils
   QString PrimaryIPv4Address();
   bool safelyWriteFile(const QString& filename, const QByteArray& data);
   QString sanitizeForHttpSeparators(const QString& input);
+  QUrl playbackServerBaseUrl(const QUrl& streamUrl, const QUrl& serverUrl);
+  QUrl jellyfinApiUrl(const QUrl& serverBaseUrl, const QString& apiPath);
 }
 
 #endif // UTILS_H

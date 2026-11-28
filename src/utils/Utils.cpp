@@ -21,6 +21,36 @@
 
 QList<QChar> httpSeparators = { '(', ')', '<', '>', '@', ',', ';', ':', '\\', '\"', '/', '[', ']', '?', '=', '{', '}', '\'' };
 
+QUrl Utils::playbackServerBaseUrl(const QUrl& streamUrl, const QUrl& serverUrl)
+{
+  const auto scheme = streamUrl.scheme();
+  if (!streamUrl.isValid() || streamUrl.host().isEmpty() || (scheme != "http" && scheme != "https"))
+    return {};
+
+  QUrl base = streamUrl.adjusted(QUrl::RemovePath | QUrl::RemoveQuery | QUrl::RemoveFragment | QUrl::RemoveUserInfo);
+  const int defaultPort = scheme == "https" ? 443 : 80;
+  // The server path is useful only when it belongs to the stream's origin.
+  if (serverUrl.isValid() && serverUrl.scheme() == scheme && serverUrl.host() == streamUrl.host() &&
+      serverUrl.port(defaultPort) == streamUrl.port(defaultPort))
+  {
+    base.setPath(serverUrl.path(QUrl::FullyEncoded), QUrl::TolerantMode);
+  }
+  return base;
+}
+
+QUrl Utils::jellyfinApiUrl(const QUrl& serverBaseUrl, const QString& apiPath)
+{
+  if (serverBaseUrl.isEmpty())
+    return {};
+
+  QUrl url = serverBaseUrl;
+  QString prefix = url.path(QUrl::FullyEncoded);
+  while (prefix.endsWith('/'))
+    prefix.chop(1);
+  url.setPath(prefix + apiPath, QUrl::TolerantMode);
+  return url;
+}
+
 /////////////////////////////////////////////////////////////////////////////////////////
 QString Utils::sanitizeForHttpSeparators(const QString& input)
 {
