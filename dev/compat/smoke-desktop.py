@@ -376,7 +376,7 @@ def main():
     parser.add_argument("--subtitle", choices=("text", "graphical"),
                         help="Select a subtitle and verify the server reports the selected stream")
     parser.add_argument("--alternate-audio", action="store_true",
-                        help="Verify that the server reports the second audio track of Playback Baseline")
+                        help="Verify that the server reports the second audio track")
     parser.add_argument("--remote-control", action="store_true",
                         help="Control playback from a second fixture session and verify resume reporting")
     parser.add_argument("--cancel-first", action="store_true",
@@ -390,8 +390,6 @@ def main():
         parser.error(f"Desktop binary does not exist: {args.binary}")
     if args.close_during_playback and args.remote_control:
         parser.error("Choose either --close-during-playback or --remote-control.")
-    if args.alternate_audio and args.subtitle == "graphical":
-        parser.error("Playback Graphical has one audio track. Use the baseline title for --alternate-audio.")
     password = (args.password_file.read_text().rstrip("\r\n") if args.password_file
                 else getpass.getpass("Disposable fixture account password: "))
     fixtures = (args.fixture,) if args.fixture else ("jf10", "jf12")

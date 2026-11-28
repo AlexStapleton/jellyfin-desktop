@@ -42,7 +42,8 @@ openssl verify -x509_strict -CAfile "$tls/ca.pem" "$tls/server.pem"
 media="$COMPAT_DIR/media"
 baseline="$media/Playback Baseline"
 alternate="$media/Playback Alternate"
-mkdir -p "$baseline" "$alternate"
+english_only="$media/Playback English Only"
+mkdir -p "$baseline" "$alternate" "$english_only"
 if [[ ! -e $baseline/'Playback Baseline.mp4' ]]; then
   ffmpeg -hide_banner -loglevel error -y \
     -f lavfi -i 'testsrc2=size=640x360:rate=24' \
@@ -60,6 +61,13 @@ if [[ ! -e $alternate/'Playback Alternate.mkv' ]]; then
     -i "$baseline/Playback Baseline.mp4" -map 0 -c:v copy -c:a flac \
     "$alternate/alternate.tmp.mkv"
   mv "$alternate/alternate.tmp.mkv" "$alternate/Playback Alternate.mkv"
+fi
+
+if [[ ! -e $english_only/'Playback English Only.mp4' ]]; then
+  ffmpeg -hide_banner -loglevel error -y \
+    -i "$baseline/Playback Baseline.mp4" -map 0:v:0 -map 0:a:0 -c copy -movflags +faststart \
+    "$english_only/english-only.tmp.mp4"
+  mv "$english_only/english-only.tmp.mp4" "$english_only/Playback English Only.mp4"
 fi
 
 for title in 'Playback Baseline' 'Playback Alternate'; do
