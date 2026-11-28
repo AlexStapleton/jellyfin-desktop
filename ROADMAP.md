@@ -101,6 +101,8 @@ Run these checks with the packaged Windows client against Server **12.4**. Windo
 
 **CAST probe follow-up:** `c4c56ad` sends the same JSON string format and Identify command used by Jellyfin Web and reports whether commands were written to the Cast connection. The updated probe needs a real receiver retest. [Windows probe build](https://github.com/AlexStapleton/jellyfin-desktop/actions/runs/46122198147)
 
+**CAST probe retest:** Den TV stayed on **Ready to Cast**. The probe wrote `Identify` and `PlayNow` and timed out waiting for `playbackstart`. The `bf15ca6` diagnostic build checks the server's CORS preflights for the official Jellyfin receiver origin, reports standard Cast media state on failure, and can load Google's public sample on the Default Media Receiver. The real receiver and server checks remain open. [Diagnostic build](https://github.com/AlexStapleton/jellyfin-desktop/actions/runs/46122719922) · [Google Cast reference sender](https://github.com/googlecast/CastVideos-chrome)
+
 **CAST-2 research:** [Integration options](docs/specs/cast-options.md) cover the Chrome baseline, supported sender and native adapter options, and the receiver proof needed for a decision.
 
 - [x] Verify that the standalone Windows probe discovers the target Desktop missed.
