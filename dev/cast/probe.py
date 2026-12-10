@@ -4,9 +4,12 @@
 import argparse
 from contextlib import contextmanager
 from getpass import getpass
+import ipaddress
 import json
 import logging
 from queue import Empty, Queue
+import socket
+import ssl
 from threading import Event
 from time import monotonic, sleep
 from urllib.error import HTTPError
@@ -14,6 +17,7 @@ from urllib.parse import urlencode, urlsplit
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 from uuid import uuid4
 
+import certifi
 import pychromecast
 from pychromecast import IDLE_APP_ID
 from pychromecast.config import APP_MEDIA_RECEIVER
@@ -26,6 +30,11 @@ ITEM_FIELDS = ("Id", "Name", "Type", "MediaType", "IsFolder")
 RECEIVER_ORIGIN = "https://apps.jellyfin.org"
 REFERENCE_VIDEO = ("https://storage.googleapis.com/cpe-sample-media/content/"
                    "big_buck_bunny/prog/big_buck_bunny_prog.mp4")
+# Receiver app IDs the Jellyfin server registers by default.
+RECEIVER_CHANNELS = {"F007D354": "Stable", "6F511C87": "Unstable"}
+# The Jellyfin receiver identifies itself to the server with this client name.
+RECEIVER_CLIENT = "chromecast"
+CGNAT = ipaddress.ip_network("100.64.0.0/10")
 
 
 class ProbeError(Exception):
@@ -49,6 +58,121 @@ def server_url(value):
         if url.lower().endswith(suffix):
             return url[:-len(suffix)]
     return url
+
+
+def classify_address(address):
+    """Describe whether a receiver on the home network can usually reach an address."""
+    ip = ipaddress.ip_address(address)
+    if ip.is_loopback:
+        return "loopback", "Only this PC can use it. The receiver cannot."
+    if ip.version == 4 and ip in CGNAT:
+        return "cgnat", ("It is in 100.64.0.0/10, which VPNs such as Tailscale use. "
+                         "The receiver is usually not on that VPN.")
+    if ip.is_link_local:
+        return "link-local", "Link-local addresses often do not work across a home router."
+    if ip.is_private:
+        return "private", None
+    return "public", ("The receiver must reach this public address from inside your network. "
+                      "That needs NAT loopback (hairpinning) on the router or split DNS.")
+
+
+def check_server_address(url, resolve=socket.getaddrinfo):
+    """Print what the receiver must do to reach the server. Never prints the address."""
+    parts = urlsplit(url)
+    host = parts.hostname
+    warnings = 0
+    if host.endswith(".local"):
+        print("Server address check: the host name ends in .local. Cast receivers often "
+              "cannot resolve mDNS names. Try the server's LAN IP address.")
+        warnings += 1
+    try:
+        addresses = {info[4][0] for info in resolve(host, parts.port or (443 if parts.scheme == "https" else 80),
+                                                    type=socket.SOCK_STREAM)}
+    except OSError:
+        print("Server address check: this PC could not resolve the server's host name.")
+        return warnings + 1
+    kinds = sorted({classify_address(address) for address in addresses})
+    for kind, note in kinds:
+        print(f"Server address check: resolves to a {kind} address on this PC.")
+        if note:
+            print(f"  {note}")
+            warnings += 1
+    if parts.scheme == "http":
+        print("Server address check: plain HTTP. The receiver does not need a certificate, "
+              "but anyone on the network can read the session token.")
+    return warnings
+
+
+def certificate_problem(url, connect=socket.create_connection, cafile=None):
+    """Validate HTTPS the strict way a Cast receiver does.
+
+    Cast receivers trust only public certificate authorities and do not download
+    missing intermediate certificates. Validate against Mozilla's public bundle
+    without the operating system's store, so a private CA installed on this PC
+    or an incomplete chain shows up here. Returns None when the check passes.
+    """
+    parts = urlsplit(url)
+    if parts.scheme != "https":
+        return None
+    context = ssl.create_default_context(cafile=cafile or certifi.where())
+    try:
+        with connect((parts.hostname, parts.port or 443), timeout=10) as raw:
+            with context.wrap_socket(raw, server_hostname=parts.hostname):
+                return None
+    except ssl.SSLCertVerificationError as error:
+        reason = error.verify_message or "certificate verification failed"
+        hints = {
+            "self-signed certificate": "The server uses a self-signed certificate.",
+            "self-signed certificate in certificate chain": (
+                "The certificate comes from a private certificate authority."),
+            "unable to get local issuer certificate": (
+                "The issuer is not a public certificate authority, or the server does not "
+                "send its intermediate certificate."),
+            "certificate has expired": "The certificate has expired.",
+        }
+        if "Hostname mismatch" in reason or "IP address mismatch" in reason:
+            return "The certificate does not match the server's host name."
+        return hints.get(reason, f"Certificate verification failed: {reason}.")
+    except ssl.SSLError:
+        return "The TLS handshake failed."
+    except OSError:
+        return "This PC could not open a TLS connection to the server."
+
+
+def receiver_sessions(api, probe_device_id):
+    """Return Jellyfin sessions the receiver created with the shared token.
+
+    The Jellyfin receiver reports its capabilities to the server as soon as it
+    processes a command, then looks up the item. A session with the receiver's
+    client name proves that the receiver reached the server with the token.
+    """
+    sessions = api.request("Sessions") or []
+    found = {}
+    for session in sessions:
+        client = (session.get("Client") or "").lower()
+        if RECEIVER_CLIENT in client and session.get("DeviceId") != probe_device_id:
+            found[session.get("Id")] = {
+                "last": session.get("LastActivityDate"),
+                "playing": bool(session.get("NowPlayingItem")),
+            }
+    return found
+
+
+def report_receiver_reach(before, after):
+    """Explain the server-side evidence after the receiver failed to report playback."""
+    new = {key: value for key, value in after.items()
+           if key not in before or before[key]["last"] != value["last"]}
+    if not new:
+        print("Jellyfin saw no request from the receiver after PlayNow.")
+        print("  The receiver could not reach or trust the server address sent to it. "
+              "Check the address and certificate notes above.")
+        return "unreached"
+    if any(value["playing"] for value in new.values()):
+        print("Jellyfin reports the receiver is playing. The receiver's events did not reach the probe.")
+        return "playing"
+    print("The receiver reached Jellyfin with the shared token, but playback did not start.")
+    print("  Check the server log for the receiver's item, PlaybackInfo, and stream requests.")
+    return "reached"
 
 
 class Jellyfin:
@@ -255,10 +379,19 @@ def test_reference_media(cast):
             cast.quit_app()
 
 
+def safe_receiver_sessions(api):
+    try:
+        return receiver_sessions(api, api.device_id)
+    except (ProbeError, OSError, ValueError):
+        print("Could not read this account's Jellyfin sessions.")
+        return None
+
+
 def test_playback(cast, api, user, server_id, version, item):
     app_id = user.get("Configuration", {}).get("CastReceiverId")
     if not app_id:
         raise ProbeError("Jellyfin did not return a Cast receiver ID for this account.")
+    print(f"Jellyfin receiver version: {RECEIVER_CHANNELS.get(app_id.upper(), 'custom')}.")
     controller = Receiver(app_id)
     cast.register_handler(controller)
     context = {
@@ -278,12 +411,16 @@ def test_playback(cast, api, user, server_id, version, item):
         else:
             raise ProbeError("The Jellyfin receiver did not open its Cast message channel.")
         print("Jellyfin receiver launched.")
+        before = safe_receiver_sessions(api)
         controller.send_command(context, "Identify", {})
         controller.send_command(context, "PlayNow", {"items": [stub], "startPositionTicks": 0})
         try:
             controller.wait_for("playbackstart")
         except ProbeError:
             show_media_status(cast)
+            after = safe_receiver_sessions(api)
+            if before is not None and after is not None:
+                report_receiver_reach(before, after)
             raise
         print("Receiver reported playback started. Check the TV for picture and sound.")
         input("Press Enter to stop playback: ")
@@ -321,6 +458,14 @@ def run(discover_only, reference_media):
                 test_reference_media(cast)
                 return
             api = Jellyfin(server_url(input("Jellyfin server base URL: ")))
+            check_server_address(api.url)
+            problem = certificate_problem(api.url)
+            if problem:
+                print(f"Receiver certificate check: {problem}")
+                print("  Cast receivers reject this. Use a publicly trusted certificate "
+                      "with its full chain, or try the server's LAN http:// address.")
+            elif api.url.startswith("https://"):
+                print("Receiver certificate check: publicly trusted with a complete chain.")
             info = api.request("System/Info/Public")
             username = input("Disposable Jellyfin account: ").strip()
             if not username:

@@ -23,7 +23,34 @@ receiver to report playback. It checks the server's browser-style CORS
 preflights from this PC and asks for standard Cast media state on failure.
 These preflights do not test the receiver's own network connection.
 The probe sends session credentials to the selected Jellyfin receiver,
-as Jellyfin Web does. It never prints the token or message payload.
+as Jellyfin Web does. It never prints the token, message payload, server
+address, or IP addresses.
+
+## Reading the receiver checks
+
+The Jellyfin receiver looks up the title on your server before it shows
+**Loading**. If that lookup fails, the receiver reports nothing and the TV stays
+on **Ready to Cast**. The probe adds three checks to tell the causes apart.
+
+| Probe line | Meaning |
+| --- | --- |
+| `Server address check: resolves to a cgnat address` | The address belongs to a VPN such as Tailscale. The TV is usually not on the VPN. Use the server's LAN address. |
+| `Server address check: the host name ends in .local` | Cast receivers often cannot resolve mDNS names. Use the LAN IP address. |
+| `Server address check: resolves to a public address` | The TV must reach your public address from inside the network. That needs NAT loopback on the router or split DNS. |
+| `Receiver certificate check: …` | Cast receivers trust only public certificate authorities and do not download missing intermediate certificates. A self-signed certificate, a private CA installed on this PC, an expired certificate, a host name mismatch, or a missing intermediate certificate stops the receiver. |
+| `Jellyfin saw no request from the receiver after PlayNow.` | The TV never reached the server with the address it was given. Fix the address or certificate first. |
+| `The receiver reached Jellyfin with the shared token, but playback did not start.` | Networking and TLS work. The failure is in item lookup, PlaybackInfo, or the stream. Check the server log. |
+| `Jellyfin reports the receiver is playing.` | Playback started but the receiver's events did not reach the probe. |
+
+If the TV never reached the server, run the probe again and enter the
+server's LAN address, for example `http://192.168.1.20:8096`. If that plays,
+the original address or its certificate is the cause.
+
+The server check reads this account's own sessions. When the receiver uses
+the shared token, Jellyfin lists a session with the client name
+`Chromecast`. The probe compares the session list before `Identify` and after
+the timeout, so an older receiver session from an earlier attempt does not
+count.
 
 If playback stalls, run `& '.\Jellyfin Cast Probe.exe' --reference-media`
 from PowerShell in the extracted folder. This asks the Default Media Receiver

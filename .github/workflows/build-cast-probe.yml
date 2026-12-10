@@ -5,6 +5,7 @@ on:
   push:
     branches:
       - codex/cast-probe
+      - 'claude/**'
     paths:
       - dev/cast/**
       - .github/workflows/build-cast-probe.yml
