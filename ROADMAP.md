@@ -14,7 +14,7 @@ The [implementation specs](docs/specs/README.md) define task IDs, code entry poi
 
 **Since the fork point, upstream added:** mpvqt 1.2.1 (upstream PR #1313, the same pin as the fork's shutdown candidate), cleaner signal disconnection in `mpvVideoPlayer.js`, Windows pointer-device reporting to the page, and a Qt ≥ 6.11 dropdown popup fix. None of these touch the fork's bridge changes. The WebEngine `ControlsDelegates` packaging fix is still fork-only.
 
-**Chromecast in Desktop (`da94ad4`):** Desktop now has its own Cast sender. Receivers on the network appear in Jellyfin Web's **Play On** menu as `<TV name> - Chromecast`, and casting uses the official Jellyfin receiver, as Jellyfin Web in Chrome does. Verified on Linux with unit tests and an end-to-end run against a fake receiver and Jellyfin 12.4. Not yet tried on a real TV or on Windows hardware. [Design and validation](docs/specs/cast-options.md#native-sender-in-desktop-implemented)
+**Chromecast in Desktop (`da94ad4`):** Desktop now has its own Cast sender. Receivers on the network appear in Jellyfin Web's **Play On** menu as `<TV name> - Chromecast`, and casting uses the official Jellyfin receiver, as Jellyfin Web in Chrome does. Verified on Linux with unit tests and an end-to-end run against a fake receiver and Jellyfin 12.4. The owner cast to Loft TV with release `v2.1.0-pre2-fork.1` on Windows; playback and Disconnect worked. [Design and validation](docs/specs/cast-options.md#native-sender-in-desktop-implemented)
 
 **Next actions:**
 
@@ -142,7 +142,7 @@ Run these checks with the packaged Windows client against Server **12.4**. Windo
 - [ ] Verify Jellyfin playback and stop against Server 12.4. Compare against Jellyfin Web in Chrome when available. [Desktop request #490](https://github.com/jellyfin/jellyfin-desktop/issues/490) · [Jellyfin Web report #8241](https://github.com/jellyfin/jellyfin-web/issues/8241)
 - [x] Evaluate Windows-compatible Cast integrations and document the dependency and licensing implications. Chosen: a native sender using Qt Network only, no new dependency (`da94ad4`).
 - [x] Prove discovery, play, and stop against a fake receiver and a real Jellyfin 12.4 server.
-- [ ] Prove discovery, play, and stop with one real receiver and a Jellyfin title.
+- [x] Prove discovery, play, and stop with one real receiver and a Jellyfin title. Loft TV, release `v2.1.0-pre2-fork.1` on Windows (2026-12-10).
 - [ ] Review the proof of concept and decide whether Cast belongs in the first public release or a later release.
 - [x] Add device selection, playback controls, disconnect, and error messages (`da94ad4`).
 - [ ] Verify the flow on a real receiver, including seek, track changes, reconnect after network loss, and account or server switch.
@@ -179,3 +179,4 @@ Run these checks with the packaged Windows client against Server **12.4**. Windo
 | 2026-12-10 | Release workflow added | **Release Windows build** rebuilds and tests the Windows app and Cast probe, then publishes a GitHub release with checksums. The publish step was dry-run here with the real installer, ZIP, and probe, and correctly refused when a file was missing. Next: the owner runs it from the Actions tab with tag `v2.1.0-pre2-fork.1`. [How to release](docs/releases/README.md) |
 | 2026-12-10 | Cast stall traced to the receiver's silent item lookup | Probe `4569c6e` reports whether the TV reached Jellyfin, whether the address and certificate suit a receiver, and the receiver channel. Verified against Jellyfin 12.4 and local TLS cases. Next: user runs it on Den TV. |
 | 2026-12-10 | Native Chromecast sender added in `da94ad4` | Linux: 5/5 CTest targets including `test_cast` (27 checks), and `smoke-cast.py` cast from the real app to a fake receiver against Jellyfin 12.4. Next: try it on Den TV from a Windows build. |
+| 2026-12-10 | First real cast from Desktop | User installed release `v2.1.0-pre2-fork.1` (`9c63334`) on Windows, cast to Loft TV, and playback worked. The active-player menu showed Display mirroring, Set as default, Remote Control, and Disconnect. Disconnect returned the TV to its idle Chromecast screen. Not yet recorded: seek, track changes, network loss, Den TV. |
