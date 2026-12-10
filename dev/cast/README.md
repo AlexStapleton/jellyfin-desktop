@@ -101,3 +101,31 @@ and `QT_QPA_PLATFORM=xcb`.
 The fake receiver checks the sender, not a TV: it does not decode media, and
 it fetches only the item. A real receiver also runs a bitrate test, posts its
 capabilities, requests `PlaybackInfo`, and streams.
+
+## Checking a file that stops on the TV
+
+When the TV drops back to "Ready to Cast" partway through a film, at about the
+same point each time, run `check-stream.sh` on the Jellyfin server against
+that file. It reads the file and repeats the server's Chromecast conversion
+(copied video, 5.1 AAC to stereo, 6-second fMP4 pieces, as jellyfin-ffmpeg
+8.1.3 does it for Server 12.4) into a temporary folder, which it deletes
+afterwards. Give it the window in seconds where playback stopped:
+
+```bash
+bash check-stream.sh "/path/to/movie.mp4" 300 420
+```
+
+It uses `/usr/lib/jellyfin-ffmpeg`. Set `FFMPEG=` and `FFPROBE=` to use other
+copies, and `VMAP=0:x AMAP=0:y` if the server log's ffmpeg command maps
+streams other than `0:0` and `0:1`. The output has three parts:
+
+1. Audio packets in the window that go back in time or leave a gap. Rounding
+   of up to 1.5 ms is only counted.
+2. Warnings from the conversion. The occasional `Packet duration: -16 … out of
+   range` comes from that rounding and is harmless. `Non-monotonic DTS` or
+   errors are not.
+3. Converted pieces in the window whose audio has packets without a timestamp
+   or going backwards.
+
+The investigation it belongs to is in
+[cast-options.md](../../docs/specs/cast-options.md#playback-stops-part-way-through-a-film-open-2026-12-10).

@@ -70,3 +70,87 @@ Desktop now implements the sender itself, because Qt WebEngine cannot provide `c
 - [`dev/cast/smoke-cast.py`](../../dev/cast/smoke-cast.py) with [`fake_receiver.py`](../../dev/cast/fake_receiver.py) and Jellyfin 12.4 in Docker: the real app listed **Fake Cast TV - Chromecast** in Server 12's modern **Play On** menu, launched the app, sent `Identify` and `PlayNow` with every field the receiver requires, and the fake receiver fetched the movie from the relayed address with the relayed token (HTTP 200). The now playing bar followed the receiver's progress, pause reached the receiver, and **Disconnect → Yes** sent `Stop` and stopped the receiver app. The server address was `localhost`, so the `LocalAddress` substitution was exercised too.
 - **Real receiver (Windows, release `v2.1.0-pre2-fork.1`):** the owner cast to Loft TV and playback worked. **Disconnect** returned the TV to its idle Chromecast screen.
 - Not yet verified on a real receiver: the legacy layout of Server 10.11, seek, track changes, and network loss during playback.
+
+## Playback stops part-way through a film (open, 2026-12-10)
+
+**Symptom.** Black Panther cast from Desktop to a real Chromecast (Loft TV)
+stopped twice, at 6:19 and 5:50 into the film, a few minutes after starting
+from 0:00. The TV went back to "Ready to Cast"; Desktop stayed connected. A
+third cast, started at 21:30, played for more than 50 minutes.
+
+**What the server log shows** (Jellyfin 12.4, read against the server source):
+
+- In both failed runs ffmpeg had already converted the whole film, with exit
+  code 0, about 90 seconds after starting. The 60-second HLS kill timer never
+  fired, and the progress reports continued until the stop.
+- The cleanup was started by the TV's own stop report:
+  `PlaystateController.ReportPlaybackStopped` first kills the job ("Deleting
+  partial stream file(s)", then a 1.5 s wait) and only then logs "User …
+  stopped playback". The log has the lines in that order, 1.8 s apart.
+- So the receiver ended playback itself. The server neither cut the stream
+  off nor timed out.
+
+**Why the receiver says nothing** (Jellyfin receiver v1.3.2, `maincontroller.ts`):
+
+- It has no handler for player `ERROR` events, no retry, and no `playbackerror`
+  message for errors that happen while playing.
+- Its `MEDIA_FINISHED` handler reports any ending except `INTERRUPTED` to the
+  server as an ordinary stop. A decode or network error, the end of the file,
+  and a Stop command all look the same from Desktop and in the server log.
+- Production receiver builds disable logging, so the real reason (the CAF
+  `endedReason`) is not visible anywhere we can reach.
+
+**What the sender does** (checked message by message against Jellyfin Web's
+own Chromecast player, `plugins/chromecastPlayer/plugin.js`):
+
+- `PlayNow`, `Seek`, track changes, `maxBitrate`, item stubs and start
+  position are identical. The one difference is that Desktop does not send
+  `subtitleAppearance`, which only styles subtitles.
+- Desktop lists `EndSession` in its supported commands, so **Disconnect → Yes**
+  also stops the TV, where the official sender leaves it playing. This is
+  intentional and is not involved here.
+- The Desktop sender never sends `Stop` on its own. Shared Jellyfin Web code
+  can call `stop()` on whichever player is active, Cast included, and the
+  official sender is exposed to the same calls:
+  - theme music, when you browse away from an item that started a theme song
+    (`components/themeMediaPlayer.js`, `stopIfPlaying`);
+  - `playbackmanager.js`, when the play queue is emptied or a play request
+    fails.
+
+**Why the stream looks the way it does:**
+
+- The receiver's device profile caps AAC at 2 channels and prefers fMP4 HLS
+  segments (`deviceprofileBuilder.ts`). So the 5.1 AAC track is re-encoded to
+  stereo, with `libfdk_aac` and the server's "Dave750" downmix, while video
+  is copied into 6-second fMP4 pieces.
+- `-copyts -avoid_negative_ts disabled` is hard-coded for HLS in
+  `DynamicHlsController.cs`. `-start_at_zero` and `-fflags +genpts` are added
+  because video is copied. None of these can be changed in the server's
+  settings.
+- The frequent ffmpeg warnings `Packet duration: -16 … out of range` / `pts
+  has no value` come from the mp4 muxer. They fire when an audio packet at the
+  start of a 6-second piece begins 16/48000 s before the previous piece ended.
+  21.33 ms (one AAC frame) minus 16 ticks is exactly 21 ms, which suggests the
+  source's audio timestamps are rounded to whole milliseconds. The muxer moves
+  that packet by 17 ticks and drops nothing. The run that played for 50
+  minutes had the same warnings throughout, so they are probably not the
+  cause. This explanation comes from FFmpeg's `movenc.c` as recalled; it has
+  not been checked against that version's source.
+- Reproduced with jellyfin-ffmpeg 8.1.3 and the server's exact command on
+  synthetic files: clean audio gives no warnings. A backward audio step of
+  more than one frame gives `Non-monotonic DTS` warnings. Neither stopped
+  playback here, since there is no receiver to play the result.
+
+**Still open:**
+
+- Is it the film or the elapsed time? Cast Black Panther and seek to 5:00. If
+  it stops around 5:50–6:20 again, the problem is in that part of the stream.
+- Check that part of the file on the server with
+  [`dev/cast/check-stream.sh`](../../dev/cast/check-stream.sh).
+- Was Jellyfin Web being browsed in Desktop when it stopped, with theme music
+  enabled? If so, the `stopIfPlaying` path above applies.
+- Does the same film stop at the same point when cast from the phone app?
+- If the stream is at fault: try TS segments instead of fMP4. Changing
+  `SegmentContainer=mp4` to `ts` in the receiver's profile or request would
+  do it, but needs a receiver or server change. Or remux the file, which
+  rewrites its audio timestamps.
