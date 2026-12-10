@@ -1,0 +1,38 @@
+name: Cast probe for Windows
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - codex/cast-probe
+    paths:
+      - dev/cast/**
+      - .github/workflows/build-cast-probe.yml
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Install probe dependencies
+        run: python -m pip install -r dev/cast/requirements.txt PyInstaller==6.22.3
+      - name: Test Cast message handling
+        run: python -m unittest discover -s dev/cast -v
+      - name: Package the Windows probe
+        run: python -m PyInstaller --noconfirm --onefile --recursive-copy-metadata PyChromecast --name "Jellyfin Cast Probe" dev/cast/probe.py
+      - name: Verify the packaged CLI starts
+        run: |
+          & '.\dist\Jellyfin Cast Probe.exe' --help
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Copy-Item dev/cast/README.md dist/
+      - uses: actions/upload-artifact@v7
+        with:
+          name: jellyfin-cast-probe-windows
+          path: dist/
+          if-no-files-found: error
