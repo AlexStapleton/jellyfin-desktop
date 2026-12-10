@@ -1,0 +1,111 @@
+name: Release Windows build
+
+# Builds the Windows installer, portable ZIP, and Cast probe from the selected
+# branch, runs the same tests and package checks as build-windows, and
+# publishes them as a GitHub release. Start it from the Actions tab.
+# The release notes come from docs/releases/<tag>.md.
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to create (must have docs/releases/<tag>.md)
+        required: true
+        default: v2.1.0-pre2-fork.1
+      prerelease:
+        description: Mark as a pre-release
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ inputs.tag }}
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Check the tag and release notes
+        env:
+          TAG: ${{ inputs.tag }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [[ ! "$TAG" =~ ^v[0-9A-Za-z._-]+$ ]]; then
+            echo "::error::Tag must start with v and use letters, digits, dot, dash, or underscore."
+            exit 1
+          fi
+          if [[ ! -f "docs/releases/$TAG.md" ]]; then
+            echo "::error::Add release notes at docs/releases/$TAG.md first."
+            exit 1
+          fi
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "::error::Release $TAG already exists."
+            exit 1
+          fi
+
+  windows:
+    needs: check
+    uses: ./.github/workflows/build-windows.yml
+
+  probe:
+    needs: check
+    uses: ./.github/workflows/build-cast-probe.yml
+
+  publish:
+    needs: [windows, probe]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: windows-x64-installer
+          path: dist/installer
+      - uses: actions/download-artifact@v8
+        with:
+          name: windows-x64-portable
+          path: dist/portable
+      - uses: actions/download-artifact@v8
+        with:
+          name: jellyfin-cast-probe-windows
+          path: dist/probe
+      - name: Publish the release
+        env:
+          TAG: ${{ inputs.tag }}
+          PRERELEASE: ${{ inputs.prerelease }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir release
+          shopt -s nullglob
+          installers=(dist/installer/JellyfinDesktop-*.exe)
+          portables=(dist/portable/JellyfinDesktop-*.zip)
+          if [[ ${#installers[@]} -ne 1 || ${#portables[@]} -ne 1 || ! -f "dist/probe/Jellyfin Cast Probe.exe" ]]; then
+            echo "::error::Expected one installer, one portable ZIP, and the Cast probe."
+            exit 1
+          fi
+          cp "${installers[0]}" "${portables[0]}" release/
+          cp "dist/probe/Jellyfin Cast Probe.exe" release/Jellyfin-Cast-Probe.exe
+          (cd release && sha256sum -- * > SHA256SUMS.txt && cat SHA256SUMS.txt)
+
+          run_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          {
+            cat "docs/releases/$TAG.md"
+            echo
+            echo "## Build"
+            echo
+            echo "Built from commit \`$GITHUB_SHA\` by [this workflow run]($run_url)." \
+              "The run passed the Windows unit tests and the portable package check before publishing." \
+              "Checksums are in \`SHA256SUMS.txt\`."
+          } > notes.md
+
+          flags=(--title "Jellyfin Desktop $TAG" --notes-file notes.md --target "$GITHUB_SHA")
+          if [[ "$PRERELEASE" == "true" ]]; then
+            flags+=(--prerelease)
+          fi
+          gh release create "$TAG" release/* "${flags[@]}"

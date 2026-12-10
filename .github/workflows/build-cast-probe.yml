@@ -1,6 +1,7 @@
 name: Cast probe for Windows
 
 on:
+  workflow_call:
   workflow_dispatch:
   push:
     branches:

@@ -20,5 +20,5 @@
 
 **Needs:** WIN-3, a GPU-1 disposition and GPU-2 fix or documented limitation if needed, and SRV-2/3 results for the core compatibility flows. Include applicable security results and the Cast scope decision.
 
-- Review any release-blocking defects and agree on acceptable limitations. Prepare the package, build metadata, changelog, supported server versions, and reporting instructions. Use the existing [build workflow](../../.github/workflows/build.yml) for the release path.
+- Review any release-blocking defects and agree on acceptable limitations. Prepare the package, build metadata, changelog, supported server versions, and reporting instructions. Publish fork releases with [release-windows.yml](../../.github/workflows/release-windows.yml) ([how to release](../releases/README.md)). Upstream's [build workflow](../../.github/workflows/build.yml) remains the multi-platform path.
 - **Done:** The preview is traceable to the artifact tested on Windows. Record the approved scope and release link in the roadmap when published. Re-run affected checks on upstream merges, dependency updates, and new server versions.
