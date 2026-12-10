@@ -1,4 +1,11 @@
-# Jellyfin Cast probe for Windows
+# Chromecast tools
+
+Desktop has its own Cast sender (`src/cast`, `native/desktopCastPlayer.js`).
+This folder holds the standalone probe for diagnosing receivers, and a fake
+receiver for testing the Desktop sender without a TV. The design is in
+[cast-options.md](../../docs/specs/cast-options.md#native-sender-in-desktop-implemented).
+
+## Jellyfin Cast probe for Windows
 
 The probe uses PyChromecast to test discovery, connection, and the Jellyfin
 receiver's playback messages over your local network. Run it on a PC that can
@@ -26,7 +33,7 @@ The probe sends session credentials to the selected Jellyfin receiver,
 as Jellyfin Web does. It never prints the token, message payload, server
 address, or IP addresses.
 
-## Reading the receiver checks
+### Reading the receiver checks
 
 The Jellyfin receiver looks up the title on your server before it shows
 **Loading**. If that lookup fails, the receiver reports nothing and the TV stays
@@ -62,3 +69,35 @@ To run the source instead, use Python 3.12 and install
 `dev/cast/requirements.txt` in a virtual environment. Run
 `python dev/cast/probe.py --discover-only` for a discovery-only test or omit the
 flag for interactive playback.
+
+## Testing the Desktop sender without a TV
+
+`fake_receiver.py` advertises a Chromecast called **Fake Cast TV** with mDNS,
+accepts the Cast channel, pretends to run the Jellyfin receiver, and checks
+every relayed command for the fields the real receiver requires. For
+`PlayNow` it fetches the item from the server address with the token it was
+sent, like the real receiver's first request, then reports playback start and
+progress. It writes one JSON line per event and never prints the token.
+
+`smoke-cast.py` starts Desktop with a temporary profile, signs in, casts a
+movie to the fake receiver from Jellyfin Web's **Play On** menu, pauses, and
+ends the session with **Disconnect → Yes**, checking each step on the
+receiver's event log. It reuses the helpers in
+[`dev/compat/smoke-desktop.py`](../compat/smoke-desktop.py), and needs a
+server with one movie and an account for it.
+
+```bash
+python3 -m venv /tmp/castenv && /tmp/castenv/bin/pip install zeroconf websocket-client
+openssl req -x509 -newkey rsa:2048 -nodes -days 30 -subj "/CN=fake-cast" -keyout /tmp/fake-cast.key -out /tmp/fake-cast.crt
+/tmp/castenv/bin/python dev/cast/fake_receiver.py --cert /tmp/fake-cast.crt --key /tmp/fake-cast.key --address <this machine's LAN IPv4> --events /tmp/cast-events.jsonl &
+xvfb-run -a /tmp/castenv/bin/python dev/cast/smoke-cast.py build/src/jellyfin-desktop --url http://127.0.0.1:8096/ --username <user> --events /tmp/cast-events.jsonl
+```
+
+Use an address the server can be reached from and that is not loopback: the
+sender only queries multicast-capable interfaces. In a container without a
+GPU or sandbox support, also set `QTWEBENGINE_CHROMIUM_FLAGS="--no-sandbox --disable-gpu"`
+and `QT_QPA_PLATFORM=xcb`.
+
+The fake receiver checks the sender, not a TV: it does not decode media, and
+it fetches only the item. A real receiver also runs a bitrate test, posts its
+capabilities, requests `PlaybackInfo`, and streams.

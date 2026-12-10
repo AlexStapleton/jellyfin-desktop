@@ -1,8 +1,8 @@
 # Chromecast integration options
 
-**Status (2026-12-10):** CAST-2 research. No receiver is reachable from the cloud lab. CAST-1 has discovery and receiver launch on Den TV. Playback stalls at **Ready to Cast**. The probe now locates the failing side. The receiver run and the hardware proof are pending.
+**Status (2026-12-10):** A native sender is implemented in `da94ad4` (the Windows-native adapter option below). It passes unit tests and an end-to-end run against a fake receiver and a real Jellyfin 12.4 server. It has not yet cast to a real TV. Den TV still stalls at **Ready to Cast** with the probe, and the receiver checks that locate that failure have not been run yet. A real receiver can show the same stall with the Desktop sender, because the cause is on the receiver-to-server side.
 
-Jellyfin Web loads Google's sender SDK and waits for the host's Cast capability. Current Desktop embeds Qt WebEngine and has no native sender. Advertising the Chromecast feature in the native shell would change feature detection without implementing discovery, a session, or playback. [Jellyfin Web Cast plugin](https://github.com/jellyfin/jellyfin-web/tree/release-10.11.z/src/plugins/chromecastPlayer)
+Jellyfin Web loads Google's sender SDK and waits for the host's Cast capability. Desktop embeds Qt WebEngine, which has no Cast sender; until `da94ad4` Desktop had none either. Advertising the Chromecast feature in the native shell would change feature detection without implementing discovery, a session, or playback. [Jellyfin Web Cast plugin](https://github.com/jellyfin/jellyfin-web/tree/release-10.11.z/src/plugins/chromecastPlayer)
 
 | Option | Role | First evidence needed |
 | --- | --- | --- |
@@ -42,3 +42,30 @@ Correlate the receiver attempt with server or reverse-proxy access logs. Keep on
 Steps 3 and 5 run concurrently against the same server address. If step 5 fails, nothing reaches the sender and the screen stays on **Ready to Cast**. A failure in step 3 alone does not stop playback, but an address or certificate the TV cannot use breaks both steps. The Jellyfin server accepts the shared token from a different device: `AuthorizationContext` keeps the token's stored device information for clients named `Chromecast`. A non-admin user's `GET /Sessions` returns that user's sessions, including the receiver's, so the probe can see from the PC whether step 3 completed. A missing session means the bitrate test or the capability report failed, which in practice means the TV could not reach or trust the server.
 
 Cast receivers use the device's built-in public root store and do not fetch missing intermediate certificates. A server that works in a browser on the PC can still fail on the TV when it uses a private CA, a self-signed certificate, or an incomplete chain. The same applies to addresses that only the PC can reach, such as VPN (CGNAT `100.64.0.0/10`) or `.local` names. The probe checks these from the PC and prints only categories, never the address.
+
+## Native sender in Desktop (implemented)
+
+Desktop now implements the sender itself, because Qt WebEngine cannot provide `chrome.cast`. It speaks the same receiver protocol as Jellyfin Web, so it uses the same official Jellyfin receiver app and server behavior. No Google SDK, no new library, and no new license are involved: the code uses Qt Network only.
+
+| Layer | File | Responsibility |
+| --- | --- | --- |
+| Discovery | [CastDiscovery.cpp](../../src/cast/CastDiscovery.cpp) | mDNS `PTR` query for `_googlecast._tcp.local` on every up, multicast-capable IPv4 interface, plus a unicast-response socket for hosts where port 5353 is already taken. Reads `SRV`, `TXT` (`id`, `fn`, `md`) and `A` records, honors TTLs and goodbye packets. Queries at start, then every 30 seconds while running. |
+| Channel | [CastMessage.cpp](../../src/cast/CastMessage.cpp), [CastSession.cpp](../../src/cast/CastSession.cpp) | TLS to the device without certificate verification (Cast devices use Google's device CA; every sender does this). Length-prefixed protobuf frames, capped at 64 KiB. `CONNECT` with PyChromecast's sender description, the one that launched on Den TV. `PING` every 5 s, session ends after 30 s of silence. Joins the app if it is already running, else sends one `LAUNCH`. Ends on `LAUNCH_ERROR`, `CLOSE`, the app disappearing, or a new transport (another sender relaunched it). 30 s start timeout. |
+| Bridge | [CastComponent.cpp](../../src/cast/CastComponent.cpp) | Exported as `window.api.cast`. See the [bridge inventory](bridge-inventory.md). |
+| Web player | [desktopCastPlayer.js](../../native/desktopCastPlayer.js) | A Jellyfin Web media player named `Chromecast` (Web's own is `Google Cast`, so both load). Each discovered receiver is a **Play On** target. Messages, item stubs, commands, and receiver events follow [Web's chromecastPlayer](https://github.com/jellyfin/jellyfin-web/blob/master/src/plugins/chromecastPlayer/plugin.js). |
+
+**Decisions**
+
+- **Receiver app:** the signed-in user's `CastReceiverId` setting, the same one Web uses; `F007D354` (Stable) if the server does not provide it. The bridge only accepts eight hexadecimal digits.
+- **What the page can do:** list discovered devices (id, name, model; no addresses), connect to a discovered id, send a JSON object on `urn:x-cast:com.connectsdk`, set receiver volume or mute, and end the session. It cannot choose a host, port, or namespace.
+- **Discovery starts on first use** of the **Play On** menu, not at launch, so the Windows firewall prompt for mDNS appears when the user is trying to cast. The first menu open waits up to 2.5 s for a receiver to answer.
+- **Server address:** like Web, a `localhost` server address is replaced by the server's `LocalAddress`, because the receiver cannot reach the PC's loopback.
+- **Disconnect:** **Disconnect** asks whether to end the session (`EndSession` is advertised). **Yes** stops playback and closes the receiver app; **No** leaves the TV app running, as Chrome does. Losing the receiver returns Web to local playback and shows a toast.
+- **Not sent:** Web also sends the user's subtitle appearance. Native plugins cannot read Web's user settings, so the receiver uses its defaults. Burn-in and the Chromecast bitrate limit are sent.
+- **One session at a time.** Choosing another receiver drops the previous connection and leaves its app running.
+
+**Validation (2026-12-10, Linux, Qt 6.9.3)**
+
+- `test_cast`: 27 checks. Frame encoding and splitting, oversized and binary frames, mDNS queries and responses, TTL expiry, goodbye packets, compression loops, and sessions against an in-process TLS receiver: launch and relay, join a running app, launch error, app closed from the TV, and app id validation.
+- [`dev/cast/smoke-cast.py`](../../dev/cast/smoke-cast.py) with [`fake_receiver.py`](../../dev/cast/fake_receiver.py) and Jellyfin 12.4 in Docker: the real app listed **Fake Cast TV - Chromecast** in Server 12's modern **Play On** menu, launched the app, sent `Identify` and `PlayNow` with every field the receiver requires, and the fake receiver fetched the movie from the relayed address with the relayed token (HTTP 200). The now playing bar followed the receiver's progress, pause reached the receiver, and **Disconnect → Yes** sent `Stop` and stopped the receiver app. The server address was `localhost`, so the `LocalAddress` substitution was exercised too.
+- Not yet verified: a real Chromecast or Google TV, Windows (CI builds and runs the unit tests), the legacy layout of Server 10.11, seek, track changes, and network loss during playback.

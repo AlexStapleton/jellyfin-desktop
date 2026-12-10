@@ -9,8 +9,9 @@ Baseline source revision `7093013`. This is a caller inventory and proposed poli
 | Script and crash commands moved to native input dispatch | `3e92df9` | `runUserScript` and `crashApp` are no longer invokable from pages. `InputComponent::executeActions` is removed. `mpvVideoPlayer.js` calls `window.toggleFullscreen()` instead. |
 | Page-fetch method removed | `de05ae1` | `fetchPageForCSPWorkaround`, its `pageContentReady` signal, `jmpFetchPage`, and the QML navigation handler are removed. |
 | Display, power, and taskbar kept native | `ba5fc0b` | These components return `false` from `componentExport()` and are no longer published on the WebChannel. |
+| Cast sender component added | `da94ad4` | New exported `cast` object for [desktopCastPlayer.js](../../native/desktopCastPlayer.js). Its methods are listed in the table below. |
 
-`test_systemcomponent` asserts that the removed methods are absent and that `window.toggleFullscreen()` remains a slot. The upstream changes merged through `1539cc8` add no WebChannel methods. Windows pointer-device reporting uses Chromium flags in `main.cpp`.
+`test_systemcomponent` asserts that the removed methods are absent and that `window.toggleFullscreen()` remains a slot. `test_cast` covers the `cast` component's input checks. The upstream changes merged through `1539cc8` add no WebChannel methods. Windows pointer-device reporting uses Chromium flags in `main.cpp`.
 
 ## Entrypoints
 
@@ -27,6 +28,7 @@ Baseline source revision `7093013`. This is a caller inventory and proposed poli
 | `player` | `load`, seek, stop, pause, play, tracks, volume, playback rate, video geometry, player events, and session notifications from the mpv plugins | Selected-server interface. Preserve the existing method argument and callback contracts. Keep generic mpv commands and configuration slots internal. Review permitted media and subtitle sources separately so legitimate server-provided streams keep working. |
 | `input` | Input and media-control signals, plus fullscreen toggle from `mpvVideoPlayer.js` | Selected-server interface with explicit fullscreen rather than the general host-command dispatcher. Preserve native keyboard and mapped input through native dispatch. |
 | `window` | Cursor visibility from `nativeshell.js`. Fullscreen and related state also used by native QML | Selected-server cursor support where needed. Keep window and tray lifecycle methods in QML or native code unless a current page caller needs them. |
+| `cast` | `startDiscovery`, `stopDiscovery`, `refresh`, `devices` (id, name, model only), `connectDevice(deviceId, appId)`, `sendMessage(json)`, `setVolume`, `setMuted`, `endSession(stopApp)`, `sessionState`. Signals: `devicesChanged`, `sessionStateChanged`, `messageReceived`, `receiverVolumeChanged`. Used by `desktopCastPlayer.js`. | Selected-server interface. Already narrow: connections only to devices found by native discovery, app ids must be eight hex digits, messages must be JSON objects and go only to `urn:x-cast:com.connectsdk`, and receiver addresses never reach the page. The messages carry the user's server address and access token to the receiver, exactly as Jellyfin Web does in Chrome. |
 | `display`, `power`, `taskbar`, optional `oesystem` | No direct callers found in the bundled JavaScript for the exported objects. Native IPC and Qt signals have their own paths. | Keep native until a supported page caller is demonstrated. `mpris` is already excluded from WebChannel registration. |
 
 Screen rendering, login, mpv audio and video, playback events, settings persistence, and keyboard shortcuts are compatibility requirements when introducing page-specific interfaces.
