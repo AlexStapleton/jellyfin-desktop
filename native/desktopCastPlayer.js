@@ -1,0 +1,567 @@
+(function() {
+// Chromecast support for Jellyfin Desktop.
+//
+// Qt WebEngine has no chrome.cast, so Jellyfin Web's own "Google Cast" player
+// never finds a receiver. This player does the same job through the native
+// `cast` component (src/cast): the app discovers receivers with mDNS, opens
+// the Cast channel and launches the Jellyfin receiver app, and this file
+// speaks the Jellyfin receiver protocol over urn:x-cast:com.connectsdk, as
+// jellyfin-web/src/plugins/chromecastPlayer/plugin.js does.
+//
+// The player name differs from Web's ("Google Cast") so both can be loaded.
+
+const PlayerName = 'Chromecast';
+const PlayerId = 'desktopcast';
+const TargetPrefix = PlayerId + ':';
+// Receiver app used by servers that predate the CastReceiverId user setting.
+const DefaultReceiverId = 'F007D354';
+const DiscoveryWaitMs = 2500;
+const PairTimeoutMs = 45000;
+
+const SupportedCommands = [
+    'VolumeUp',
+    'VolumeDown',
+    'Mute',
+    'Unmute',
+    'ToggleMute',
+    'SetVolume',
+    'SetAudioStreamIndex',
+    'SetSubtitleStreamIndex',
+    'DisplayContent',
+    'SetRepeatMode',
+    'EndSession'
+];
+
+function callNative(method, ...args) {
+    return new Promise((resolve) => method(...args, resolve));
+}
+
+function normalizeImages(state) {
+    if (state?.NowPlayingItem) {
+        const item = state.NowPlayingItem;
+
+        if ((!item.ImageTags?.Primary) && item.PrimaryImageTag) {
+            item.ImageTags = item.ImageTags || {};
+            item.ImageTags.Primary = item.PrimaryImageTag;
+        }
+        if (item.BackdropImageTag && item.BackdropItemId === item.Id) {
+            item.BackdropImageTags = [item.BackdropImageTag];
+        }
+        if (item.BackdropImageTag && item.BackdropItemId !== item.Id) {
+            item.ParentBackdropImageTags = [item.BackdropImageTag];
+            item.ParentBackdropItemId = item.BackdropItemId;
+        }
+    }
+}
+
+function isLocalhost(serverAddress) {
+    try {
+        const hostname = new URL(serverAddress).hostname;
+        return hostname === 'localhost' || hostname.startsWith('127.') || hostname === '[::1]';
+    } catch {
+        return false;
+    }
+}
+
+class desktopCastPlayer {
+    constructor({ events, playbackManager, appSettings, globalize, toast, ServerConnections }) {
+        this.name = PlayerName;
+        this.type = 'mediaplayer';
+        this.id = PlayerId;
+        this.isLocalPlayer = false;
+        this.priority = 1;
+        this.lastPlayerData = {};
+
+        this._events = events;
+        this._playbackManager = playbackManager;
+        this._appSettings = appSettings;
+        this._globalize = globalize;
+        this._toastFn = toast;
+        this._connections = ServerConnections;
+
+        this._devices = [];
+        this._discoveryStarted = false;
+        this._state = 'idle';
+        this._deviceId = null;
+        this._deviceName = null;
+        this._receiverVolume = { level: null, muted: false };
+        this._pending = null; // { deviceId, resolve, reject, timer }
+        this._playNextAfterEnded = false;
+
+        this._apiPromise = window.apiPromise.then((api) => {
+            const cast = api.cast;
+            if (!cast) {
+                console.warn('[desktopCast] native cast component is missing');
+                return null;
+            }
+            cast.devicesChanged.connect((devices) => {
+                this._devices = devices || [];
+            });
+            cast.sessionStateChanged.connect((state, deviceId, deviceName, error) => {
+                this._onSessionState(state, deviceId, deviceName, error);
+            });
+            cast.messageReceived.connect((json) => this._onMessage(json));
+            cast.receiverVolumeChanged.connect((level, muted) => {
+                this._receiverVolume = { level, muted };
+            });
+            return cast;
+        });
+    }
+
+    // ---- discovery and pairing ------------------------------------------
+
+    async getTargets() {
+        const cast = await this._apiPromise;
+        if (!cast) return [];
+
+        if (!this._discoveryStarted) {
+            // Discovery starts on first use, so the firewall prompt for mDNS
+            // (Windows) appears when the user opens the cast menu.
+            this._discoveryStarted = true;
+            cast.startDiscovery();
+        } else {
+            cast.refresh();
+        }
+
+        this._devices = await callNative(cast.devices);
+        if (!this._devices.length) {
+            // Give receivers a moment to answer the first query.
+            await new Promise((resolve) => {
+                const done = () => {
+                    clearTimeout(timer);
+                    cast.devicesChanged.disconnect(done);
+                    resolve();
+                };
+                const timer = setTimeout(done, DiscoveryWaitMs);
+                cast.devicesChanged.connect(done);
+            });
+            this._devices = await callNative(cast.devices);
+        }
+        return this._devices.map((device) => this._targetFor(device.id, device.name));
+    }
+
+    _targetFor(deviceId, deviceName) {
+        return {
+            name: deviceName || PlayerName,
+            id: TargetPrefix + deviceId,
+            playerName: PlayerName,
+            playableMediaTypes: ['Audio', 'Video'],
+            isLocalPlayer: false,
+            appName: PlayerName,
+            deviceName: deviceName,
+            deviceType: 'cast',
+            supportedCommands: SupportedCommands
+        };
+    }
+
+    getCurrentTargetInfo() {
+        return this._targetFor(this._deviceId, this._deviceName);
+    }
+
+    async tryPair(target) {
+        const cast = await this._apiPromise;
+        if (!cast || !target?.id?.startsWith(TargetPrefix)) {
+            throw new Error('not a cast target');
+        }
+        const deviceId = target.id.substring(TargetPrefix.length);
+
+        if (this._state === 'connected' && this._deviceId === deviceId) {
+            return;
+        }
+
+        if (this._pending) {
+            this._failPending('superseded');
+        }
+
+        const appId = await this._receiverAppId();
+
+        return new Promise((resolve, reject) => {
+            const timer = setTimeout(() => this._failPending('timed out'), PairTimeoutMs);
+            this._pending = { deviceId, resolve, reject, timer };
+            callNative(cast.connectDevice, deviceId, appId).then((ok) => {
+                if (!ok) this._failPending('device unavailable');
+            });
+        });
+    }
+
+    async _receiverAppId() {
+        try {
+            const apiClient = this._connections.currentApiClient();
+            const user = await apiClient.getUser(apiClient.getCurrentUserId());
+            const id = user?.Configuration?.CastReceiverId;
+            if (id) return id;
+        } catch (err) {
+            console.warn('[desktopCast] could not read the cast receiver setting', err);
+        }
+        return DefaultReceiverId;
+    }
+
+    _failPending(reason) {
+        const pending = this._pending;
+        if (!pending) return;
+        this._pending = null;
+        clearTimeout(pending.timer);
+        console.warn('[desktopCast] pairing failed: ' + reason);
+        pending.reject(new Error(reason));
+    }
+
+    _onSessionState(state, deviceId, deviceName, error) {
+        const wasConnected = this._state === 'connected';
+        this._state = state;
+
+        if (state === 'connected') {
+            this._deviceId = deviceId;
+            this._deviceName = deviceName;
+            this.lastPlayerData = null; // so the next report fires statechange
+
+            this.sendMessage({ options: {}, command: 'Identify' });
+
+            const pending = this._pending;
+            if (pending && pending.deviceId === deviceId) {
+                this._pending = null;
+                clearTimeout(pending.timer);
+                pending.resolve();
+            }
+            return;
+        }
+
+        if (state === 'idle') {
+            if (this._pending) {
+                this._failPending(error || 'session ended');
+            }
+            this._deviceId = null;
+            this._deviceName = null;
+            this._receiverVolume = { level: null, muted: false };
+            if (wasConnected) {
+                if (this.lastPlayerData?.NowPlayingItem) {
+                    this._events.trigger(this, 'playbackstop', [this.getPlayerStateInternal()]);
+                }
+                this.lastPlayerData = {};
+                this._playbackManager.removeActivePlayer(PlayerName);
+                if (error) {
+                    this._toast(this._globalize.translate('MessageChromecastConnectionError'));
+                }
+            }
+        }
+    }
+
+    // ---- receiver -> sender ---------------------------------------------
+
+    _onMessage(json) {
+        let message;
+        try {
+            message = JSON.parse(json);
+        } catch {
+            return;
+        }
+        if (!message || typeof message.type !== 'string') return;
+
+        const data = message.data;
+        switch (message.type) {
+            case 'playbackerror':
+                console.warn('[desktopCast] receiver playback error', data);
+                this._toast(this._globalize.translate('MessagePlaybackError' + data));
+                break;
+            case 'connectionerror':
+                this._toast(this._globalize.translate('MessageChromecastConnectionError'));
+                break;
+            case 'playbackstart':
+                this._events.trigger(this, 'playbackstart', [this.getPlayerStateInternal(data)]);
+                this._playNextAfterEnded = true;
+                break;
+            case 'playbackstop': {
+                const state = this.getPlayerStateInternal(data);
+                if (!this._playNextAfterEnded) {
+                    state.nextItem = null;
+                    state.NextMediaType = null;
+                }
+                this._events.trigger(this, 'playbackstop', [state]);
+
+                const playState = this.lastPlayerData?.PlayState || {};
+                this.lastPlayerData = {
+                    PlayState: {
+                        VolumeLevel: playState.VolumeLevel || 0.5,
+                        IsMuted: playState.IsMuted || false
+                    }
+                };
+                break;
+            }
+            case 'playbackprogress':
+                this._events.trigger(this, 'timeupdate', [this.getPlayerStateInternal(data)]);
+                break;
+            case 'playstatechange':
+                this._events.trigger(this, 'pause', [this.getPlayerStateInternal(data)]);
+                break;
+            case 'timeupdate':
+            case 'pause':
+            case 'unpause':
+            case 'volumechange':
+            case 'repeatmodechange':
+            case 'shufflequeuemodechange':
+                if (data?.ItemId) {
+                    this._events.trigger(this, message.type, [this.getPlayerStateInternal(data)]);
+                }
+                break;
+            default:
+                break;
+        }
+    }
+
+    _toast(text) {
+        console.warn('[desktopCast] ' + text);
+        try {
+            this._toastFn?.(text);
+        } catch {
+            // a missing toast is not worth failing playback over
+        }
+    }
+
+    getPlayerStateInternal(data) {
+        let triggerStateChange = false;
+        if (data && !this.lastPlayerData) {
+            triggerStateChange = true;
+        }
+
+        data = data || this.lastPlayerData;
+        this.lastPlayerData = data;
+
+        normalizeImages(data);
+
+        if (triggerStateChange) {
+            this._events.trigger(this, 'statechange', [data]);
+        }
+
+        return data;
+    }
+
+    // ---- sender -> receiver ---------------------------------------------
+
+    sendMessage(message) {
+        let apiClient;
+        if (message.options?.ServerId) {
+            apiClient = this._connections.getApiClient(message.options.ServerId);
+        } else if (message.options?.items?.length) {
+            apiClient = this._connections.getApiClient(message.options.items[0].ServerId);
+        } else {
+            apiClient = this._connections.currentApiClient();
+        }
+
+        // A receiver cannot reach "localhost"; use the server's LAN address then.
+        const serverAddress = apiClient.serverAddress();
+        const receiverAddress = isLocalhost(serverAddress)
+            ? apiClient.serverInfo().LocalAddress
+            : serverAddress;
+
+        Object.assign(message, {
+            userId: apiClient.getCurrentUserId(),
+            deviceId: apiClient.deviceId(),
+            accessToken: apiClient.accessToken(),
+            serverAddress: receiverAddress,
+            serverId: apiClient.serverId(),
+            serverVersion: apiClient.serverVersion(),
+            receiverName: this._deviceName
+        });
+
+        const bitrate = this._appSettings.maxChromecastBitrate?.();
+        if (bitrate) {
+            message.maxBitrate = bitrate;
+        }
+
+        if (message.options?.items) {
+            // Web also sends the user's subtitle appearance; plugins have no
+            // access to userSettings, so the receiver keeps its defaults.
+            message.subtitleBurnIn = this._appSettings.get('subtitleburnin') || '';
+        }
+
+        console.debug('[desktopCast] command ' + message.command);
+        return this._apiPromise.then((cast) => {
+            if (!cast) throw new Error('no cast component');
+            return callNative(cast.sendMessage, JSON.stringify(message));
+        }).then((ok) => {
+            if (!ok) throw new Error('cast message not sent');
+        });
+    }
+
+    _command(command, options = {}) {
+        return this.sendMessage({ options, command }).catch((err) => {
+            console.warn('[desktopCast] ' + command + ' failed', err);
+        });
+    }
+
+    async playWithCommand(options, command) {
+        if (!options.items) {
+            const apiClient = this._connections.getApiClient(options.serverId);
+            const item = await apiClient.getItem(apiClient.getCurrentUserId(), options.ids[0]);
+            options.items = [item];
+        }
+
+        if (options.items.length > 1 && options.ids) {
+            options.items.sort((a, b) => options.ids.indexOf(a.Id) - options.ids.indexOf(b.Id));
+        }
+
+        options.items = options.items.map((i) => ({
+            Id: i.Id,
+            ServerId: i.ServerId,
+            Name: i.Name,
+            Type: i.Type,
+            MediaType: i.MediaType,
+            IsFolder: i.IsFolder
+        }));
+
+        return this.sendMessage({ options, command });
+    }
+
+    async play(options) {
+        if (!options.items) {
+            if (!options.serverId) {
+                throw new Error('serverId required!');
+            }
+            const apiClient = this._connections.getApiClient(options.serverId);
+            const userId = apiClient.getCurrentUserId();
+            if (options.ids?.length === 1) {
+                options.items = [await apiClient.getItem(userId, options.ids[0])];
+            } else {
+                const result = await apiClient.getItems(userId, {
+                    Ids: options.ids.join(','),
+                    Limit: 100,
+                    ExcludeLocationTypes: 'Virtual',
+                    EnableTotalRecordCount: false
+                });
+                options.items = result.Items;
+            }
+        }
+        return this.playWithCommand(options, 'PlayNow');
+    }
+
+    async _playFetched(item, command) {
+        const apiClient = this._connections.getApiClient(item.ServerId);
+        const fetched = await apiClient.getItem(apiClient.getCurrentUserId(), item.Id);
+        return this.playWithCommand({ items: [fetched] }, command);
+    }
+
+    shuffle(item) { this._playFetched(item, 'Shuffle'); }
+    instantMix(item) { this._playFetched(item, 'InstantMix'); }
+    queue(options) { this.playWithCommand(options, 'PlayLast'); }
+    queueNext(options) { this.playWithCommand(options, 'PlayNext'); }
+
+    seek(position) {
+        this._command('Seek', { position: parseInt(position, 10) / 10000000 });
+    }
+
+    currentTime(val) {
+        if (val != null) {
+            return this.seek(val * 10000);
+        }
+        const state = this.lastPlayerData?.PlayState || {};
+        return state.PositionTicks / 10000;
+    }
+
+    setAudioStreamIndex(index) { this._command('SetAudioStreamIndex', { index }); }
+    setSubtitleStreamIndex(index) { this._command('SetSubtitleStreamIndex', { index }); }
+    setMaxStreamingBitrate(options) { this._command('SetMaxStreamingBitrate', options); }
+    nextTrack() { this._command('NextTrack'); }
+    previousTrack() { this._command('PreviousTrack'); }
+    unpause() { this._command('Unpause'); }
+    playPause() { this._command('PlayPause'); }
+    pause() { this._command('Pause'); }
+    displayContent(options) { this._command('DisplayContent', options); }
+    setRepeatMode(mode) { this._command('SetRepeatMode', { RepeatMode: mode }); }
+    toggleMute() { this._command('ToggleMute'); }
+    setMute(isMuted) { this._command(isMuted ? 'Mute' : 'Unmute'); }
+
+    stop() {
+        this._playNextAfterEnded = false;
+        return this.sendMessage({ options: {}, command: 'Stop' }).catch(() => {});
+    }
+
+    endSession() {
+        this.stop().then(() => {
+            setTimeout(() => {
+                this._apiPromise.then((cast) => cast?.endSession(true));
+            }, 1000);
+        });
+    }
+
+    _setReceiverVolume(level) {
+        level = Math.min(Math.max(level, 0), 1);
+        this._receiverVolume.level = level;
+        this._apiPromise.then((cast) => cast?.setVolume(level));
+    }
+
+    volumeUp() {
+        const level = this._receiverVolume.level ?? 0.5;
+        this._setReceiverVolume(level + 0.05);
+    }
+
+    volumeDown() {
+        const level = this._receiverVolume.level ?? 0.5;
+        this._setReceiverVolume(level - 0.05);
+    }
+
+    setVolume(vol) {
+        this._setReceiverVolume(Math.min(Math.max(vol, 0), 100) / 100);
+    }
+
+    // ---- state queries --------------------------------------------------
+
+    _playState() { return this.lastPlayerData?.PlayState || {}; }
+    _nowPlaying() { return this.lastPlayerData?.NowPlayingItem || {}; }
+
+    isFullscreen() { return this._playState().IsFullscreen; }
+    getRepeatMode() { return this._playState().RepeatMode; }
+    getQueueShuffleMode() { return this._playState().ShuffleMode; }
+    getAudioStreamIndex() { return this._playState().AudioStreamIndex; }
+    getSubtitleStreamIndex() { return this._playState().SubtitleStreamIndex; }
+    getMaxStreamingBitrate() { return this._playState().MaxStreamingBitrate; }
+    getBufferedRanges() { return this._playState().BufferedRanges || []; }
+    paused() { return this._playState().IsPaused; }
+    isMuted() { return this._playState().IsMuted; }
+    duration() { return this._nowPlaying().RunTimeTicks; }
+
+    getVolume() {
+        const level = this._playState().VolumeLevel;
+        return level == null ? 100 : level;
+    }
+
+    audioTracks() {
+        return (this._nowPlaying().MediaStreams || []).filter((s) => s.Type === 'Audio');
+    }
+
+    subtitleTracks() {
+        return (this._nowPlaying().MediaStreams || []).filter((s) => s.Type === 'Subtitle');
+    }
+
+    isPlaying(mediaType) {
+        const item = this.lastPlayerData?.NowPlayingItem;
+        return item != null && (item.MediaType === mediaType || !mediaType);
+    }
+
+    isPlayingVideo() { return this._nowPlaying().MediaType === 'Video'; }
+    isPlayingAudio() { return this._nowPlaying().MediaType === 'Audio'; }
+
+    canPlayMediaType(mediaType) {
+        mediaType = (mediaType || '').toLowerCase();
+        return mediaType === 'audio' || mediaType === 'video';
+    }
+
+    canQueueMediaType(mediaType) {
+        return this.canPlayMediaType(mediaType);
+    }
+
+    getPlayerState() { return this.getPlayerStateInternal() || {}; }
+    getCurrentPlaylistIndex() { return this.getPlayerStateInternal()?.NowPlayingItem?.IndexNumber; }
+
+    playTrailers() { console.warn('[desktopCast] Playing trailers is not supported.'); }
+    setQueueShuffleMode() { console.warn('[desktopCast] Setting shuffle queue mode is not supported.'); }
+    toggleFullscreen() {}
+    beginPlayerUpdates() {}
+    endPlayerUpdates() {}
+    getPlaylist() { return Promise.resolve([]); }
+    getCurrentPlaylistItemId() {}
+    setCurrentPlaylistItem() { return Promise.resolve(); }
+    removeFromPlaylist() { return Promise.resolve(); }
+    clearQueue() {}
+}
+
+window._desktopCastPlayer = desktopCastPlayer;
+})();
