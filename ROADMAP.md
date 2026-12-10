@@ -6,6 +6,20 @@ Use this file as a progress tracker. Check an item when its result is verified. 
 
 The [implementation specs](docs/specs/README.md) define task IDs, code entry points, prerequisites, and acceptance checks. Include the task ID when recording progress or opening a related PR.
 
+## Current state (2026-12-10)
+
+**Working branch:** `claude/sleepy-bardeen-yxb1o7` holds all fork work. It combines `codex/windows-combined` (packaging, bridge, artwork, connection retry, and mpvqt shutdown changes), `codex/cast-probe` (the standalone Cast probe), and upstream `master` at [`1539cc8`](https://github.com/jellyfin/jellyfin-desktop/commit/1539cc8). The upstream merge had no conflicts. The individual `codex/*` branches are kept for history. Start new work from the working branch.
+
+**Verified on the working branch:** Linux build with Qt 6.9.3 and the pinned mpvqt submodule, no compiler warnings, all four CTest targets (37 checks in `test_systemcomponent`), and the connection screen rendering under Xvfb. Ubuntu 24.04's packaged Qt 6.4 cannot build the pinned mpvqt 1.2.1, so the cloud build installs Qt 6.9.3 with aqtinstall to match the Windows pin. Windows CI also runs on `claude/**` branches of the fork.
+
+**Since the fork point, upstream added:** mpvqt 1.2.1 (upstream PR #1313, the same pin as the fork's shutdown candidate), cleaner signal disconnection in `mpvVideoPlayer.js`, Windows pointer-device reporting to the page, and a Qt ≥ 6.11 dropdown popup fix. None of these touch the fork's bridge changes. The WebEngine `ControlsDelegates` packaging fix is still fork-only.
+
+**Next actions:**
+
+1. **CAST-1:** Run the updated Cast probe on the Windows PC against Den TV. Its new receiver checks show whether the TV completed its first requests to Jellyfin, and whether the server address and certificate are usable by a receiver. See [section 5](#5-prove-desktop-to-chromecast-on-a-real-receiver).
+2. **WIN-2/WIN-3/SRV-2:** Test the working branch's Windows ZIP against Server 12.4 using the [portable check](docs/specs/01-windows.md#run-the-portable-windows-check) and the [compatibility matrix](#3-verify-server-compatibility).
+3. **SEC-2:** Implement the origin policy for the native bridge.
+
 ## Start here
 
 1. **[WIN-1](docs/specs/01-windows.md#win-1--produce-a-reproducible-x64-test-artifact)** is the first implementation task. Build the current revision on a Windows runner using the existing workflow and record the run, exact commit, dependency pins, and retrievable `windows-x64-portable` archive. If hosted CI is unavailable, use the documented local Windows build and record the same details.
@@ -19,6 +33,7 @@ The first milestone is a Windows build with recorded packaging, playback, and se
 - [x] Identify the starting revision as `7093013` (Jellyfin Desktop 2.1.0-pre2).
 - [x] Build on Linux, pass all four existing CTest targets, and verify that the connection screen renders.
 - [x] Confirm the reported workaround on Windows 11. Jellyfin Media Player 1.12.0 crashed in `libmpv-2.dll` on a Radeon 780M while playing from Server 12.4. The same title worked after hardware decoding was disabled.
+- [x] Merge upstream `master` at `1539cc8` (2026-12-09) into the working branch. Rebuild and re-run CTest on Linux.
 
 ## 1. Establish a Windows baseline
 
@@ -105,10 +120,20 @@ Run these checks with the packaged Windows client against Server **12.4**. Windo
 
 **CAST wire review:** `fb20830` restores a single JSON document on the wire and tests the encoded Cast frame. The original probe also used one JSON document and stalled, so the extra quoting cannot explain the original failure. The stable receiver fetches the item's metadata from Jellyfin before it shows **Loading** and can fail at that step without sending an error to the probe. [Failure analysis](docs/specs/cast-options.md#ready-to-cast-with-no-playback) · [Probe build](https://github.com/AlexStapleton/jellyfin-desktop/actions/runs/46167389967)
 
+**Why Desktop lists no targets:** Jellyfin Web's Cast player needs `window.chrome.cast`, which only Google Chrome's Media Router provides. Qt WebEngine has no Cast sender, so **No cast targets available** is expected in every Desktop build. It does not indicate a network fault. A Desktop Cast feature needs a native sender (CAST-2).
+
+**CAST receiver diagnosis (2026-12-10):** Traced the stable receiver v1.3.2 (app ID `F007D354`, the server default named **Stable**). For a movie, the receiver starts two server paths concurrently: a bitrate test followed by a capability report (`POST /Sessions/Capabilities/Full`), and the item request (`GET /Items/<id>`). Only after the item request does it set **Loading** and request `PlaybackInfo`. The item request has no error handler, so a receiver that cannot reach or trust the server stays on **Ready to Cast** and reports nothing. The PC-side probe succeeds in that case because the PC can use addresses and certificates the TV cannot: VPN and `.local` addresses, private CAs installed in Windows, or intermediate certificates Windows has cached in its certificate store. Jellyfin explicitly allows a receiver to reuse the sender's token (`AuthorizationContext` exempts `Chromecast` clients from token updates), so a mismatch between the receiver's and the sender's device IDs is not the cause.
+
+**CAST probe update:** [`4569c6e`](https://github.com/AlexStapleton/jellyfin-desktop/commit/4569c6e) adds three checks. (1) After the PlayNow timeout, it compares this account's Jellyfin sessions with the list taken before `Identify`. A new or updated `Chromecast` session proves the TV completed its bitrate test and capability report. Jellyfin creates sessions only from capability and playback reports, so the check cannot see the item request itself. (2) It classifies the server address as loopback, CGNAT/Tailscale, link-local, `.local`, private, or public, without printing it. (3) It validates HTTPS against Mozilla's public CA bundle only, the way a receiver does. Verified against Jellyfin 12.4 in Docker with a non-admin account. The session check returned the correct result in all four cases, including a stale receiver session from an earlier run. The certificate check gave the correct verdict in real TLS handshakes for a complete chain, a missing intermediate, a self-signed certificate, a host name mismatch, and an expired certificate. Probe unit tests: 18 passed. [Probe instructions](dev/cast/README.md#reading-the-receiver-checks)
+
+**Next CAST-1 step for the user:** Download `jellyfin-cast-probe-windows` from the working branch's latest **Cast probe for Windows** run. Run it with the same server address used before and choose the same movie. Report the `Server address check`, `Receiver certificate check`, and final Jellyfin session lines. If Jellyfin received no session report from the receiver, run it again with the server's LAN `http://` address. Then run `--reference-media` once to confirm the TV plays Google's sample.
+
 **CAST-2 research:** [Integration options](docs/specs/cast-options.md) cover the Chrome baseline, supported sender and native adapter options, and the receiver proof needed for a decision.
 
 - [x] Verify that the standalone Windows probe discovers the target Desktop missed.
 - [x] Verify the probe connects and launches the Jellyfin receiver.
+- [x] Locate the receiver step that can stall silently and add probe checks that distinguish an unreachable or untrusted server from a later playback failure.
+- [ ] Run the updated probe on Den TV and record which side of that boundary the failure is on.
 - [ ] Verify Jellyfin playback and stop against Server 12.4. Compare against Jellyfin Web in Chrome when available. [Desktop request #490](https://github.com/jellyfin/jellyfin-desktop/issues/490) · [Jellyfin Web report #8241](https://github.com/jellyfin/jellyfin-web/issues/8241)
 - [ ] Evaluate Windows-compatible Cast integrations and document the dependency and licensing implications. Prove discovery, play, and stop with one real receiver and a Jellyfin title.
 - [ ] Review the proof of concept and decide whether Cast belongs in the first public release or a later release.
@@ -119,6 +144,8 @@ Run these checks with the packaged Windows client against Server **12.4**. Windo
 **WIN-3 / REL-1 shutdown failure:** On the official 2.1.0-pre2 Windows x64 portable build, playback worked with `d3d11va-copy` on the Radeon 780M, but closing the player briefly froze the PC and produced Event ID 1000 at 3:39:25 p.m. Pacific on 2026-11-27. Windows reported `0xc0000005` in AMD's OpenGL driver `atio6axx.dll` version `32.0.31041.1004`, offset `0xB1F4E1`. The root cause is undetermined. Clean shutdown failed for this run. Track this separately from the 1.12.0 playback-start fault and from upstream #1352 unless further evidence connects them.
 
 **REL-1 shutdown candidate:** [`c5f738c`](https://github.com/AlexStapleton/jellyfin-desktop/commit/c5f738c) updates the Windows test branch to mpvqt 1.2.1 as proposed in [upstream #1313](https://github.com/jellyfin/jellyfin-desktop/pull/1313). The prior pin frees the OpenGL context in the QML item destructor. The update frees it in the renderer destructor. The static Linux build passed all four tests and played and exited successfully during active playback on both server versions. [Windows run 46088268058](https://github.com/AlexStapleton/jellyfin-desktop/actions/runs/46088268058) passed and published the candidate ZIP. The user retested the integrated build `b920414` on the Radeon 780M with the original title and reported no issue closing the program. This passes the reported shutdown case. Decoder telemetry was not provided for this run.
+
+**REL-1 upstream status:** Upstream merged the same mpvqt 1.2.1 update as upstream PR #1313 on 2026-11-30. The working branch pins mpvqt `8a4d1ae` (v1.2.1), as upstream does, so the fork no longer carries its own dependency change for the shutdown fix. `codex/windows-mpvqt-teardown` is superseded. Its `mpvrenderer-wrapper.cpp` compatibility macro for older Qt headers remains in the fork.
 
 - [ ] Triage Windows shutdown and large-library memory usage on the preview build. Record which issues reproduce and prioritize fixes based on impact. [Shutdown #1352](https://github.com/jellyfin/jellyfin-desktop/issues/1352) · [Memory #1359](https://github.com/jellyfin/jellyfin-desktop/issues/1359)
 - [ ] Automate repeatable checks where practical. Keep manual checks for Windows packaging, the Radeon playback case, and receiver testing.
@@ -135,3 +162,7 @@ Run these checks with the packaged Windows client against Server **12.4**. Windo
 | 2026-11-27 | Windows 2.1.0-pre2 exit crashed after playback | Event Viewer identified the AMD OpenGL driver. Compare exiting after stopping playback with the original close, and collect the client log if it recurs. |
 | 2026-11-27 | Windows preview and separate shutdown candidate published | Both Actions runs passed Windows CTest and portable package checks. |
 | 2026-11-27 | Preview exercised on Server 10.11.11 and 12.4 | Linux checks covered playback modes, remote control, reconnect, and artwork. Server 12 collection, playlist, and language filters passed. |
+| 2026-11-28 | Integrated Windows build `b920414` passed the Radeon retest | User reported the original title played and the app closed cleanly on the Radeon 780M. Decoder telemetry not recorded. [Run 46117854382](https://github.com/AlexStapleton/jellyfin-desktop/actions/runs/46117854382) |
+| 2026-11-28 | Desktop showed no Cast targets. The probe discovered Den TV and launched the receiver | TV stayed on **Ready to Cast**. The probe timed out waiting for `playbackstart`. The `fb20830` probe build was not run on the TV. |
+| 2026-12-10 | Fork work and upstream `1539cc8` merged on `claude/sleepy-bardeen-yxb1o7` | No conflicts. Linux build with Qt 6.9.3 had no warnings, 4/4 CTest passed, and the connection screen rendered. |
+| 2026-12-10 | Cast stall traced to the receiver's silent item lookup | Probe `4569c6e` reports whether the TV reached Jellyfin, whether the address and certificate suit a receiver, and the receiver channel. Verified against Jellyfin 12.4 and local TLS cases. Next: user runs it on Den TV. |

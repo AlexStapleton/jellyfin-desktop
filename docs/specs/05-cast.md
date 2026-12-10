@@ -5,6 +5,7 @@
 **Needs:** WIN-1, a Windows machine on the receiver's network, and a test Jellyfin account. Use SRV-1 fixtures when the receiver can reach them.
 
 - Record discovery, session start, playback, and stop separately. Start with Server 12.4. When Chrome is available, compare its Cast UI and Jellyfin Web's target list with Desktop. If Chrome is unavailable, use the standalone Windows probe to compare discovery and test the Jellyfin receiver directly. Capture the receiver model, network arrangement, and whether the receiver can reach the server URL. [Probe instructions](https://github.com/AlexStapleton/jellyfin-desktop/tree/codex/cast-probe/dev/cast)
+- Use the probe's receiver checks to place the failure. `Jellyfin received no session report from the receiver` means the TV did not complete its bitrate test and capability report, so it most likely could not reach or trust the server address. A new `Chromecast` session without playback means the failure is in item lookup, PlaybackInfo, or the stream. Desktop's empty target list is expected: Qt WebEngine has no Cast sender. [Reading the receiver checks](../../dev/cast/README.md#reading-the-receiver-checks)
 - **Done:** The results distinguish a receiver or network issue, a Jellyfin Web issue, and the missing Desktop sender capability. Link [Desktop #490](https://github.com/jellyfin/jellyfin-desktop/issues/490) or [Web #8241](https://github.com/jellyfin/jellyfin-web/issues/8241) where relevant.
 
 ## CAST-2 — Choose an integration through a receiver proof

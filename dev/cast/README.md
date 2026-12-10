@@ -38,17 +38,18 @@ on **Ready to Cast**. The probe adds three checks to tell the causes apart.
 | `Server address check: the host name ends in .local` | Cast receivers often cannot resolve mDNS names. Use the LAN IP address. |
 | `Server address check: resolves to a public address` | The TV must reach your public address from inside the network. That needs NAT loopback on the router or split DNS. |
 | `Receiver certificate check: …` | Cast receivers trust only public certificate authorities and do not download missing intermediate certificates. A self-signed certificate, a private CA installed on this PC, an expired certificate, a host name mismatch, or a missing intermediate certificate stops the receiver. |
-| `Jellyfin saw no request from the receiver after PlayNow.` | The TV never reached the server with the address it was given. Fix the address or certificate first. |
+| `Jellyfin received no session report from the receiver after PlayNow.` | The TV did not complete its first requests to the server (a bitrate test, then a capability report). It most likely cannot reach or trust the address it was given. Fix the address or certificate first. |
 | `The receiver reached Jellyfin with the shared token, but playback did not start.` | Networking and TLS work. The failure is in item lookup, PlaybackInfo, or the stream. Check the server log. |
 | `Jellyfin reports the receiver is playing.` | Playback started but the receiver's events did not reach the probe. |
 
-If the TV never reached the server, run the probe again and enter the
+If Jellyfin received no session report, run the probe again and enter the
 server's LAN address, for example `http://192.168.1.20:8096`. If that plays,
 the original address or its certificate is the cause.
 
-The server check reads this account's own sessions. When the receiver uses
-the shared token, Jellyfin lists a session with the client name
-`Chromecast`. The probe compares the session list before `Identify` and after
+The server check reads this account's own sessions. When the receiver
+reports its capabilities with the shared token, Jellyfin lists a session with
+the client name `Chromecast`. Item and PlaybackInfo requests do not create a
+session, so the check covers the receiver's first two server requests. The probe compares the session list before `Identify` and after
 the timeout, so an older receiver session from an earlier attempt does not
 count.
 

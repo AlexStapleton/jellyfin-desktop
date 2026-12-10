@@ -1,6 +1,16 @@
 # Native bridge inventory (SEC-1)
 
-Baseline source revision `7093013`. This is a caller inventory and proposed policy. The current app has a shared WebChannel, and the proposed policy has yet to be implemented or verified.
+Baseline source revision `7093013`. This is a caller inventory and proposed policy. The current app has a shared WebChannel. The origin policy has yet to be implemented or verified.
+
+**Implemented on the working branch (2026-12-10):**
+
+| Change | Commit | Effect |
+| --- | --- | --- |
+| Script and crash commands moved to native input dispatch | `3e92df9` | `runUserScript` and `crashApp` are no longer invokable from pages. `InputComponent::executeActions` is removed. `mpvVideoPlayer.js` calls `window.toggleFullscreen()` instead. |
+| Page-fetch method removed | `de05ae1` | `fetchPageForCSPWorkaround`, its `pageContentReady` signal, `jmpFetchPage`, and the QML navigation handler are removed. |
+| Display, power, and taskbar kept native | `ba5fc0b` | These components return `false` from `componentExport()` and are no longer published on the WebChannel. |
+
+`test_systemcomponent` asserts that the removed methods are absent and that `window.toggleFullscreen()` remains a slot. The upstream changes merged through `1539cc8` add no WebChannel methods. Windows pointer-device reporting uses Chromium flags in `main.cpp`.
 
 ## Entrypoints
 
@@ -23,7 +33,7 @@ Screen rendering, login, mpv audio and video, playback events, settings persiste
 
 ## Input dispatch and teardown
 
-[InputComponent.cpp](../../src/input/InputComponent.cpp) maps input events into host actions. It also exposes the general `executeActions` method to JavaScript. Changing `SystemComponent` alone leaves a second route to registered host commands. Preserve locally mapped script actions behind a native-only path and replace the one bundled JavaScript caller of the general dispatcher with an explicit fullscreen capability. Cover mapped presses, releases, short and long actions, and repeat behavior when validating the change.
+[InputComponent.cpp](../../src/input/InputComponent.cpp) maps input events into host actions. At the baseline it also exposed the general `executeActions` method to JavaScript, so changing `SystemComponent` alone would have left a second route to registered host commands. `3e92df9` removes that method. Native-only commands (`script`, `crash!`) run in native dispatch and are never forwarded to the page. Other mapped actions are still forwarded to the page through `hostInput`, as at the baseline. Preserve locally mapped script actions behind a native-only path and replace the one bundled JavaScript caller of the general dispatcher with an explicit fullscreen capability. Cover mapped presses, releases, short and long actions, and repeat behavior when validating the change.
 
 The native origin policy should bind the selected server to its parsed scheme, host, and port. Keep the requested server base path for connection and playback. Reject unrelated top-level pages and revoke a page's access as navigation or server selection changes. Verify that callbacks from an older connection cannot restore access after cancellation or a profile switch. Keep TLS and certificate decisions native.
 

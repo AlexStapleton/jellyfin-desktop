@@ -142,9 +142,11 @@ def certificate_problem(url, connect=socket.create_connection, cafile=None):
 def receiver_sessions(api, probe_device_id):
     """Return Jellyfin sessions the receiver created with the shared token.
 
-    The Jellyfin receiver reports its capabilities to the server as soon as it
-    processes a command, then looks up the item. A session with the receiver's
-    client name proves that the receiver reached the server with the token.
+    When it receives its first command, the Jellyfin receiver downloads a
+    bitrate test from the server and then reports its capabilities. Only that
+    report and later playback reports create a server session. Item and
+    PlaybackInfo requests do not. A session with the receiver's client name
+    proves that the receiver reached the server with the token.
     """
     sessions = api.request("Sessions") or []
     found = {}
@@ -163,9 +165,10 @@ def report_receiver_reach(before, after):
     new = {key: value for key, value in after.items()
            if key not in before or before[key]["last"] != value["last"]}
     if not new:
-        print("Jellyfin saw no request from the receiver after PlayNow.")
-        print("  The receiver could not reach or trust the server address sent to it. "
-              "Check the address and certificate notes above.")
+        print("Jellyfin received no session report from the receiver after PlayNow.")
+        print("  The receiver's bitrate test and capability report did not complete, so it most "
+              "likely could not reach or trust the server address. Check the address and "
+              "certificate notes above.")
         return "unreached"
     if any(value["playing"] for value in new.values()):
         print("Jellyfin reports the receiver is playing. The receiver's events did not reach the probe.")

@@ -14,6 +14,7 @@
 **Needs:** WIN-1. Inspect [CompleteBundleWin.cmake.in](../../CMakeModules/CompleteBundleWin.cmake.in), [portable packaging](../../CMakeModules/PreparePortableZip.cmake.in), and [upstream PR #1321](https://github.com/jellyfin/jellyfin-desktop/pull/1321).
 
 - Verify whether the release archive contains the runtime ControlsDelegates module and whether tooltips and JavaScript dialogs render. If missing, adapt the upstream deployment change in the shared bundle step and preserve packaging for installer and ZIP.
+- Status (2026-12-10): the fork's deployment fix and CI archive check are on the working branch. Upstream `master` at `1539cc8` still lacks the fix.
 - **Done:** A clean Windows machine can launch the unpacked app and render the tested dialogs. Record package contents and the runtime result.
 
 ## WIN-3 — Establish Windows smoke checks
@@ -25,7 +26,7 @@
 
 ### Run the portable Windows check
 
-1. Download `windows-x64-portable` from the run linked in the roadmap. Extract the GitHub artifact and the application ZIP inside it into a new folder. Find `Jellyfin Desktop.exe` beside the `portable` marker. Each extracted build stores its test profile beside the executable.
+1. Download `windows-x64-portable` from the latest **build-windows** run for the working branch `claude/sleepy-bardeen-yxb1o7`, or from a run linked in the roadmap. Extract the GitHub artifact and the application ZIP inside it into a new folder. Find `Jellyfin Desktop.exe` beside the `portable` marker. Each extracted build stores its test profile beside the executable.
 2. Launch the app, connect to Server 12.4, and play a known title. Open **Playback Info** from the player controls and record the hardware decoder and playback method. Stop playback using the player controls, then close the window. If the app is configured to minimize to the tray, exit from its tray menu.
 3. Check Task Manager for `Jellyfin Desktop.exe` and its `QtWebEngineProcess.exe` children. If there is a freeze or crash, note the approximate time and save the corresponding Windows **Application Error** event and client log. The portable client log is in `data/profiles/<profile-id>/logs` next to the executable.
 4. Record the Actions run, server version, GPU and driver, title codec, and whether closing after stopping playback exited normally. Use a separate folder for the mpvqt shutdown candidate so its portable profile stays independent of the preview.

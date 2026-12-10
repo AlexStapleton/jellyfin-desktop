@@ -18,7 +18,7 @@ dev\windows\test.bat
 
 ### Package a portable build
 
-After building, run `dev\windows\bundle.bat` from the repository root. The portable ZIP is written to `build/`. The manually dispatched `build-windows.yml` workflow publishes it as the `windows-x64-portable` artifact.
+After building, run `dev\windows\bundle.bat` from the repository root. The portable ZIP is written to `build/`. The `build-windows.yml` workflow publishes it as the `windows-x64-portable` artifact. On this fork it runs on pushes to `master`, `codex/windows-*`, and `claude/**`, and can also be dispatched manually.
 
 ## Prerequisites
 
