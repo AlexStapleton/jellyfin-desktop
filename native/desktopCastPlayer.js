@@ -15,7 +15,12 @@ const PlayerId = 'desktopcast';
 const TargetPrefix = PlayerId + ':';
 // Receiver app used by servers that predate the CastReceiverId user setting.
 const DefaultReceiverId = 'F007D354';
+// The first menu after discovery starts waits for receivers to answer: until
+// no new one has appeared for DiscoveryQuietMs, at most DiscoveryWaitMs. Once
+// discovery has run for DiscoveryWarmMs, the menu shows what is known.
 const DiscoveryWaitMs = 2500;
+const DiscoveryQuietMs = 300;
+const DiscoveryWarmMs = 3000;
 const PairTimeoutMs = 45000;
 // Where the running session is remembered, so Desktop can rejoin it after a
 // restart (Chrome's sender does this with its auto-join policy).
@@ -85,6 +90,10 @@ class desktopCastPlayer {
 
         this._devices = [];
         this._discoveryStarted = false;
+        this._discoveryStartedAt = 0;
+        // The receiver app id of the signed-in user, fetched when the menu
+        // opens so pairing need not wait for it: { key, promise }.
+        this._appIdLookup = null;
         this._state = 'idle';
         this._deviceId = null;
         this._deviceName = null;
@@ -172,6 +181,7 @@ class desktopCastPlayer {
         }
 
         this._discoveryStarted = true; // resumeSession starts discovery
+        this._discoveryStartedAt = Date.now();
         const ok = await callNative(cast.resumeSession, saved.deviceId, saved.appId, saved.sessionId);
         if (!ok) {
             this._forgetSession();
@@ -184,30 +194,48 @@ class desktopCastPlayer {
         const cast = await this._apiPromise;
         if (!cast) return [];
 
+        // Look up the receiver app now, so choosing a TV need not wait for it.
+        this._lookupReceiverAppId();
+
         if (!this._discoveryStarted) {
             // Discovery starts on first use, so the firewall prompt for mDNS
             // (Windows) appears when the user opens the cast menu.
             this._discoveryStarted = true;
+            this._discoveryStartedAt = Date.now();
             cast.startDiscovery();
         } else {
             cast.refresh();
         }
 
         this._devices = await callNative(cast.devices);
-        if (!this._devices.length) {
-            // Give receivers a moment to answer the first query.
-            await new Promise((resolve) => {
-                const done = () => {
-                    clearTimeout(timer);
-                    cast.devicesChanged.disconnect(done);
-                    resolve();
-                };
-                const timer = setTimeout(done, DiscoveryWaitMs);
-                cast.devicesChanged.connect(done);
-            });
+        if (Date.now() - this._discoveryStartedAt < DiscoveryWarmMs) {
+            // Discovery has just started: give receivers a moment to answer,
+            // until none has appeared for a short while.
+            await this._waitForQuietDiscovery(cast, this._devices.length > 0);
             this._devices = await callNative(cast.devices);
         }
         return this._devices.map((device) => this._targetFor(device.id, device.name));
+    }
+
+    _waitForQuietDiscovery(cast, haveDevices) {
+        return new Promise((resolve) => {
+            let quietTimer = null;
+            const done = () => {
+                clearTimeout(capTimer);
+                clearTimeout(quietTimer);
+                cast.devicesChanged.disconnect(changed);
+                resolve();
+            };
+            const changed = () => {
+                clearTimeout(quietTimer);
+                quietTimer = setTimeout(done, DiscoveryQuietMs);
+            };
+            const capTimer = setTimeout(done, DiscoveryWaitMs);
+            cast.devicesChanged.connect(changed);
+            if (haveDevices) {
+                changed();
+            }
+        });
     }
 
     _targetFor(deviceId, deviceName) {
@@ -243,7 +271,7 @@ class desktopCastPlayer {
             this._failPending('superseded');
         }
 
-        const appId = await this._receiverAppId();
+        const appId = await this._lookupReceiverAppId(true);
 
         return new Promise((resolve, reject) => {
             const timer = setTimeout(() => this._failPending('timed out'), PairTimeoutMs);
@@ -254,16 +282,40 @@ class desktopCastPlayer {
         });
     }
 
+    // The receiver app chosen in the user's settings. getTargets() starts a
+    // fresh lookup each time the menu opens; tryPair() reuses it when it is
+    // for the same server and user, so pairing costs no extra round trip.
+    _lookupReceiverAppId(reuse = false) {
+        let key = null;
+        try {
+            const apiClient = this._connections.currentApiClient();
+            key = apiClient ? apiClient.serverId() + '/' + apiClient.getCurrentUserId() : null;
+        } catch {
+            key = null;
+        }
+        if (reuse && this._appIdLookup && this._appIdLookup.key === key) {
+            return this._appIdLookup.promise;
+        }
+        const lookup = { key, promise: null };
+        lookup.promise = this._receiverAppId().then((result) => {
+            if (!result.ok && this._appIdLookup === lookup) {
+                this._appIdLookup = null; // try again next time
+            }
+            return result.id;
+        });
+        this._appIdLookup = lookup;
+        return lookup.promise;
+    }
+
     async _receiverAppId() {
         try {
             const apiClient = this._connections.currentApiClient();
             const user = await apiClient.getUser(apiClient.getCurrentUserId());
-            const id = user?.Configuration?.CastReceiverId;
-            if (id) return id;
+            return { ok: true, id: user?.Configuration?.CastReceiverId || DefaultReceiverId };
         } catch (err) {
             console.warn('[desktopCast] could not read the cast receiver setting', err);
+            return { ok: false, id: DefaultReceiverId };
         }
-        return DefaultReceiverId;
     }
 
     _failPending(reason) {
