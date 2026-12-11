@@ -4,12 +4,25 @@ HERE="$(dirname "$(readlink -f "$0")")"
 # Export APPDIR so child process wrappers (QtWebEngineProcess) can find
 # the bundled ld-linux without fragile directory-level counting.
 export APPDIR="${HERE}"
-# The Chromium sandbox is off. It came in with the first AppImage commit
-# (bcd2326) without a stated reason; the likely cause is that WebEngine's
-# helper runs through the bundled ld-linux (see webengine-wrapper.c), which the
-# sandbox's re-exec of /proc/self/exe does not survive. Re-enable only after
-# testing the AppImage on several distros.
-export QTWEBENGINE_DISABLE_SANDBOX=1
+# Chromium sandbox for the web view. It works with the bundled ld-linux: tested
+# 2026-12-11, the renderer ran in its own user and PID namespaces with seccomp.
+# It needs unprivileged user namespaces, because the AppImage has no setuid
+# helper. Hosts that block them (Ubuntu 24.04's AppArmor restriction, some
+# hardened kernels) would make WebEngine stop with "No usable sandbox", and
+# Chromium refuses the sandbox as root; there, run without it as before.
+# The probe asks for what the sandbox creates: user, PID and network namespaces.
+# Set QTWEBENGINE_DISABLE_SANDBOX=1 yourself to force it off.
+if [ -z "${QTWEBENGINE_DISABLE_SANDBOX:-}" ]; then
+    if [ "$(id -u)" = "0" ]; then
+        echo "jellyfin-desktop: running as root, web sandbox disabled" >&2
+        export QTWEBENGINE_DISABLE_SANDBOX=1
+    elif ! command -v unshare >/dev/null 2>&1 || \
+         ! unshare --user --map-root-user --pid --net --fork true >/dev/null 2>&1; then
+        echo "jellyfin-desktop: this system does not allow unprivileged user namespaces," \
+             "web sandbox disabled" >&2
+        export QTWEBENGINE_DISABLE_SANDBOX=1
+    fi
+fi
 export QT_PLUGIN_PATH="${HERE}/usr/lib/qt6/plugins"
 export QML_IMPORT_PATH="${HERE}/usr/lib/qt6/qml"
 export XDG_DATA_DIRS="${HERE}/usr/share${XDG_DATA_DIRS:+:$XDG_DATA_DIRS}"
