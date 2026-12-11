@@ -101,6 +101,12 @@ public:
   void registerNativeHostCommand(const QString& command, std::function<void(const QString&)> function);
 
   void cancelAutoRepeat();
+
+  // Whether holding a button may repeat this action. Only stepping actions
+  // (navigation, seeking, volume, delays) repeat; toggles and anything unknown
+  // happen once per press, so a held button can't flip fullscreen or
+  // play/pause many times a second.
+  static bool isRepeatableAction(const QString& action);
   void sendAction(const QString action);
 
   // Volume, seek, and rate control

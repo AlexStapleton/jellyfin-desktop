@@ -1,6 +1,8 @@
 #include <QDebug>
 #include <utility>
 #include "InputComponent.h"
+
+#include <QSet>
 #include "settings/SettingsComponent.h"
 #include "system/SystemComponent.h"
 #include "power/PowerComponent.h"
@@ -213,7 +215,8 @@ void InputComponent::remapInput(const QString &source, const QString &keycode, I
     if (action.typeId() == QMetaType::QString)
     {
       queuedActions.append(action.toString());
-      m_autoRepeatActions.append(action.toString());
+      if (isRepeatableAction(action.toString()))
+        m_autoRepeatActions.append(action.toString());
     }
     else if (action.typeId() == QMetaType::QVariantMap)
     {
@@ -333,6 +336,19 @@ void InputComponent::registerHostCommand(const QString& command, std::function<v
 void InputComponent::registerNativeHostCommand(const QString& command, std::function<void(const QString&)> function)
 {
   m_nativeHostCommands.insert(command, std::move(function));
+}
+
+/////////////////////////////////////////////////////////////////////////////////////////
+bool InputComponent::isRepeatableAction(const QString& action)
+{
+  static const QSet<QString> repeatable = {
+    "up", "down", "left", "right",
+    "seek_forward", "seek_backward", "step_forward", "step_backward",
+    "increase_volume", "decrease_volume",
+    "increase_audio_delay", "decrease_audio_delay",
+    "increase_subtitles_delay", "decrease_subtitles_delay",
+  };
+  return repeatable.contains(action);
 }
 
 /////////////////////////////////////////////////////////////////////////////////////////

@@ -21,6 +21,8 @@ private slots:
   void testNewestReleaseUrl();
   void testPlaybackArtworkUrl_data();
   void testPlaybackArtworkUrl();
+  void testRepeatableActions_data();
+  void testRepeatableActions();
 };
 
 void TestSystemComponent::testExtractBaseUrl_data()
@@ -299,6 +301,33 @@ void TestSystemComponent::testPlaybackArtworkUrl()
   QFETCH(QString, expected);
   const QUrl base = Utils::playbackServerBaseUrl(QUrl(stream), QUrl(server));
   QCOMPARE(Utils::jellyfinApiUrl(base, "/Items/id/Images/Primary"), QUrl(expected));
+}
+
+void TestSystemComponent::testRepeatableActions_data()
+{
+  QTest::addColumn<QString>("action");
+  QTest::addColumn<bool>("repeats");
+
+  // Stepping actions repeat while a button is held.
+  for (const char* a : {"up", "down", "left", "right", "seek_forward", "seek_backward",
+                        "step_forward", "step_backward", "increase_volume", "decrease_volume",
+                        "increase_audio_delay", "decrease_audio_delay",
+                        "increase_subtitles_delay", "decrease_subtitles_delay"})
+    QTest::newRow(a) << QString(a) << true;
+
+  // Toggles, one-shot actions and host commands happen once per press.
+  for (const char* a : {"play_pause", "pause", "play", "stop", "enter", "back", "home",
+                        "cycle_audio", "cycle_subtitles", "toggle_watched", "exit",
+                        "host:fullscreen", "host:toggleDebug", "host:cycle_setting main.alwaysOnTop",
+                        "", "something_new"})
+    QTest::newRow(*a ? a : "(empty)") << QString(a) << false;
+}
+
+void TestSystemComponent::testRepeatableActions()
+{
+  QFETCH(QString, action);
+  QFETCH(bool, repeats);
+  QCOMPARE(InputComponent::isRepeatableAction(action), repeats);
 }
 
 QTEST_APPLESS_MAIN(TestSystemComponent)

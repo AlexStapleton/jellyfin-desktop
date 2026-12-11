@@ -131,7 +131,7 @@
       {
         "value": "enableInputRepeat",
         "display_name": "Enable Input Repeat",
-        "help": "Allows disabling repeating of control inputs.",
+        "help": "Holding a remote or controller button repeats navigation, seeking, volume and delay steps. Toggles such as play/pause and fullscreen never repeat.",
         "default": true
       },
       {
