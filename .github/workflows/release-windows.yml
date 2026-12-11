@@ -11,10 +11,12 @@ name: Release Windows build
 on:
   workflow_dispatch:
     inputs:
+      # No default: a default tag goes stale after every release and was
+      # easy to submit unchanged.
       tag:
-        description: Release tag to create (must have docs/releases/<tag>.md)
+        description: Release tag to create, e.g. v2.1.0-pre2-fork.6 (must have docs/releases/<tag>.md)
+        type: string
         required: true
-        default: v2.1.0-pre2-fork.5
       prerelease:
         description: Mark as a pre-release
         type: boolean

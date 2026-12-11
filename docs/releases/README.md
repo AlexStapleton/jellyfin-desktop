@@ -4,14 +4,14 @@ Releases of this fork are built and published by the **Release Windows build** w
 
 1. Add the release notes as `docs/releases/<tag>.md` on the branch to release, for example `docs/releases/v2.1.0-pre2-fork.1.md`. Write the body only. The workflow appends a **Build** section with the exact commit and run link.
    Pick the tag one above the newest on the [Releases page](https://github.com/AlexStapleton/jellyfin-desktop/releases). A tag that already exists stops the workflow before it builds anything; the notes file must use the same tag in its name.
-2. On GitHub, open **Actions → Release Windows build → Run workflow**. Choose `master` as the branch to release (it holds all fork work), enter the tag, and leave **Mark as a pre-release** ticked for test builds.
+2. On GitHub, open **Actions → Release Windows build → Run workflow**. Choose `master` as the branch to release (it holds all fork work), type the tag (the field has no default, so a previous release's tag can't be submitted by accident), and leave **Mark as a pre-release** ticked for test builds.
 3. The workflow then:
    - checks that neither the release nor the tag exists yet, that the notes file exists, and that the tag is `v` + the contents of [`VERSION`](../../VERSION) + a suffix (for example `v2.1.0-pre2-fork.3` while `VERSION` is `2.1.0-pre2`);
    - builds the Windows app with [build-windows.yml](../../.github/workflows/build-windows.yml), passing the tag's suffix (`-fork.3`) to CMake as `VERSION_SUFFIX`, and runs the Windows unit tests and the portable package check;
    - builds the Cast probe with [build-cast-probe.yml](../../.github/workflows/build-cast-probe.yml), which runs the probe tests;
    - publishes the release with the installer `.exe`, the portable ZIP, `Jellyfin-Cast-Probe.exe`, and `SHA256SUMS.txt`, tagging the commit that was built.
 
-If any build, test, or file check fails, nothing is published. The run takes about 25 minutes, mostly the Windows build.
+If any build, test, or file check fails, nothing is published. The run takes about 10 minutes (8 to 12 for the releases so far), mostly the Windows build.
 
 The files are not code-signed, so Windows SmartScreen warns on first launch.
 
@@ -23,7 +23,7 @@ The app, the installer's version and the file names use `VERSION` plus the tag's
 
 The installer keeps upstream's Inno Setup `AppId`, so a fork installer upgrades an existing install, including an upstream one, and upstream installers replace the fork. A separate `AppId` would stop upgrades of existing installs.
 
-The in-app update check compares the upstream "latest" release tag with the app's version. Its version parser in `native/updatePlugin.js` does not accept a second `-` in the suffix, so suffixed fork builds never show the upstream update prompt.
+Builds made with `-DCHECK_FOR_UPDATES=ON` (the Windows and macOS workflows) check this fork's releases, not upstream's: at startup the app asks the GitHub API for the newest releases of `UPDATE_REPOSITORY` (a CMake cache variable, default `AlexStapleton/jellyfin-desktop`), pre-releases included, and takes the newest one that is not a draft. `native/updatePlugin.js` compares that tag with the app's version and offers the download only when the release is newer. Its parser accepts suffixes with more than one `-`, such as `2.1.0-pre2-fork.3`; numbers in the suffix compare numerically (`-fork.10` is newer than `-fork.9`), and a plain version is newer than the same numbers with any suffix. The **Check For Updates** setting (`checkForUpdates`) turns it off.
 
 ## Updating libmpv
 

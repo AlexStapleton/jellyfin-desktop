@@ -45,7 +45,7 @@ jobs:
     - name: Run tests
       run: |
         cd build
-        ctest --output-on-failure
+        ctest --output-on-failure --no-tests=error
 
     # Runs only when the tests passed (a failed ctest step fails the job first).
     # lcov 2.x on ubuntu-latest reports "inconsistent" data for lambdas and
