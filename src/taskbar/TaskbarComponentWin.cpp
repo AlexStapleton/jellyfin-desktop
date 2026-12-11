@@ -1,5 +1,4 @@
 #include <QApplication>
-#include <QStyle>
 #include <QUrlQuery>
 
 #include <Windows.Foundation.h>
@@ -42,27 +41,8 @@ void TaskbarComponentWin::setWindow(QQuickWindow* window)
   bool EnableMediaControls = SettingsComponent::Get().value(SETTINGS_SECTION_MAIN, "enableWindowsMediaIntegration").toBool();
 
   if (EnableTaskbar) {
-    m_button = new QWinTaskbarButton(m_window);
-    m_button->setWindow(m_window);
-
-    m_toolbar = new QWinThumbnailToolBar(m_window);
-    m_toolbar->setWindow(m_window);
-
-    m_prev = new QWinThumbnailToolButton(m_toolbar);
-    connect(m_prev, &QWinThumbnailToolButton::clicked, this, &TaskbarComponentWin::onPrevClicked);
-
-    m_pause = new QWinThumbnailToolButton(m_toolbar);
-    connect(m_pause, &QWinThumbnailToolButton::clicked, this, &TaskbarComponentWin::onPauseClicked);
-
-    m_next = new QWinThumbnailToolButton(m_toolbar);
-    connect(m_next, &QWinThumbnailToolButton::clicked, this, &TaskbarComponentWin::onNextClicked);
-
-    m_prev->setIcon(QApplication::style()->standardIcon(QStyle::SP_MediaSkipBackward));
-    m_next->setIcon(QApplication::style()->standardIcon(QStyle::SP_MediaSkipForward));
-
-    m_toolbar->addButton(m_prev);
-    m_toolbar->addButton(m_pause);
-    m_toolbar->addButton(m_next);
+    m_taskbar = new WinTaskbar(m_window, this);
+    connect(m_taskbar, &WinTaskbar::buttonClicked, this, &TaskbarComponentWin::onTaskbarButton);
   }
 
   connect(&PlayerComponent::Get(), &PlayerComponent::positionUpdate, this, &TaskbarComponentWin::setProgress);
@@ -80,21 +60,22 @@ void TaskbarComponentWin::setWindow(QQuickWindow* window)
 }
 
 /////////////////////////////////////////////////////////////////////////////////////////
-void TaskbarComponentWin::onPauseClicked()
+void TaskbarComponentWin::onTaskbarButton(WinTaskbar::Button button)
 {
-  InputComponent::Get().sendAction("play_pause");
-}
-
-/////////////////////////////////////////////////////////////////////////////////////////
-void TaskbarComponentWin::onNextClicked()
-{
-  InputComponent::Get().sendAction("next");
-}
-
-/////////////////////////////////////////////////////////////////////////////////////////
-void TaskbarComponentWin::onPrevClicked()
-{
-  InputComponent::Get().sendAction("previous");
+  switch (button)
+  {
+    case WinTaskbar::Previous:
+      InputComponent::Get().sendAction("previous");
+      break;
+    case WinTaskbar::PlayPause:
+      InputComponent::Get().sendAction("play_pause");
+      break;
+    case WinTaskbar::Next:
+      InputComponent::Get().sendAction("next");
+      break;
+    default:
+      break;
+  }
 }
 
 /////////////////////////////////////////////////////////////////////////////////////////
@@ -119,14 +100,8 @@ void TaskbarComponentWin::stopped()
 /////////////////////////////////////////////////////////////////////////////////////////
 void TaskbarComponentWin::setControlsVisible(bool value)
 {
-  if (m_button) {
-    m_button->progress()->setVisible(value);
-
-    for (auto& button : m_toolbar->buttons())
-    {
-      button->setVisible(value);
-    }
-  }
+  if (m_taskbar)
+    m_taskbar->setPlaybackActive(value);
 
   if (m_initialized)
   {
@@ -138,32 +113,20 @@ void TaskbarComponentWin::setControlsVisible(bool value)
 /////////////////////////////////////////////////////////////////////////////////////////
 void TaskbarComponentWin::setProgress(quint64 value)
 {
-  if (!m_button) return;
+  if (!m_taskbar) return;
 
   const qint64 duration = PlayerComponent::Get().getDuration();
-  const qint64 progress = duration > 0
-      ? qBound<qint64>(qint64(0), static_cast<qint64>(value) * 100 / duration, qint64(100))
+  const qint64 permille = duration > 0
+      ? qBound<qint64>(qint64(0), static_cast<qint64>(value) * 1000 / duration, qint64(1000))
       : 0;
-  m_button->progress()->setValue(static_cast<int>(progress));
+  m_taskbar->setProgress(static_cast<int>(permille));
 }
 
 /////////////////////////////////////////////////////////////////////////////////////////
 void TaskbarComponentWin::setPaused(bool value)
 {
-  if (m_button) {
-    if (value)
-    {
-      // m_pause->setToolTip("Resume");
-      m_pause->setIcon(QApplication::style()->standardIcon(QStyle::SP_MediaPlay));
-    }
-    else
-    {
-      // m_pause->setToolTip("Pause");
-      m_pause->setIcon(QApplication::style()->standardIcon(QStyle::SP_MediaPause));
-    }
-
-    m_button->progress()->setPaused(value);
-  }
+  if (m_taskbar)
+    m_taskbar->setPaused(value);
 
   if (m_initialized)
   {
@@ -439,12 +402,13 @@ HRESULT TaskbarComponentWin::buttonPressed(ISystemMediaTransportControls* sender
 
   switch (button)
   {
+    // Separate play and pause: a hardware "Play" key while playing must not pause.
     case SystemMediaTransportControlsButton::SystemMediaTransportControlsButton_Play:
-      InputComponent::Get().sendAction("play_pause");
+      InputComponent::Get().sendAction("play");
       qDebug() << "Received play button press";
       break;
     case SystemMediaTransportControlsButton::SystemMediaTransportControlsButton_Pause:
-      InputComponent::Get().sendAction("play_pause");
+      InputComponent::Get().sendAction("pause");
       qDebug() << "Received pause button press";
       break;
     case SystemMediaTransportControlsButton::SystemMediaTransportControlsButton_Next:

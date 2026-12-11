@@ -1,7 +1,7 @@
 #ifndef TASKBARCOMPONENTWIN_H
 #define TASKBARCOMPONENTWIN_H
 
-#include "QWinTaskbarStubs.h"
+#include "WinTaskbar.h"
 
 #include <wrl.h>
 #include <Windows.Media.h>
@@ -16,9 +16,6 @@ public:
   virtual void setWindow(QQuickWindow* window) override;
 
 private:
-  void onPauseClicked();
-  void onPrevClicked();
-  void onNextClicked();
   void setProgress(quint64 value);
   void setControlsVisible(bool value);
   void setPaused(bool value);
@@ -34,13 +31,11 @@ private:
   HRESULT buttonPressed(ABI::Windows::Media::ISystemMediaTransportControls* sender,
     ABI::Windows::Media::ISystemMediaTransportControlsButtonPressedEventArgs* args);
 
-  QWinTaskbarButton* m_button;
-  QWinThumbnailToolBar* m_toolbar;
-  QWinThumbnailToolButton* m_pause;
-  QWinThumbnailToolButton* m_prev;
-  QWinThumbnailToolButton* m_next;
+  void onTaskbarButton(WinTaskbar::Button button);
 
-  bool m_initialized;
+  WinTaskbar* m_taskbar = nullptr;   // null when taskbar integration is off
+
+  bool m_initialized = false;        // media transport controls (SMTC) set up
   EventRegistrationToken m_buttonPressedToken;
   Microsoft::WRL::ComPtr<ABI::Windows::Media::ISystemMediaTransportControls> m_systemControls;
   Microsoft::WRL::ComPtr<ABI::Windows::Media::ISystemMediaTransportControlsDisplayUpdater> m_displayUpdater;
