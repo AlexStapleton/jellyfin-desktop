@@ -103,6 +103,12 @@ class desktopCastPlayer {
         // session (or is switching receivers) and must be released on idle.
         this._sessionActive = false;
         this._playNextAfterEnded = false;
+        // Becoming the active player without a menu choice is only right for
+        // a session this page resumed (set by _resumeSavedSession), or after
+        // a lost connection when this player was active and the user did not
+        // switch away meanwhile.
+        this._autoActivate = false;
+        this._activeBeforeLoss = false;
         // Changes when a session starts or ends, so a delayed endSession()
         // does not close a session the user picked since.
         this._sessionGeneration = 0;
@@ -124,6 +130,14 @@ class desktopCastPlayer {
                 this._receiverVolume = { level, muted };
             });
             return cast;
+        });
+
+        this._events.on?.(playbackManager, 'playerchange', (e, newPlayer) => {
+            // The user chose another player while the receiver was out of
+            // reach: do not take over again when it comes back.
+            if (newPlayer !== this) {
+                this._activeBeforeLoss = false;
+            }
         });
 
         this._resumeSavedSession();
@@ -185,8 +199,10 @@ class desktopCastPlayer {
 
         this._discoveryStarted = true; // resumeSession starts discovery
         this._discoveryStartedAt = Date.now();
+        this._autoActivate = true;
         const ok = await callNative(cast.resumeSession, saved.deviceId, saved.appId, saved.sessionId);
         if (!ok) {
+            this._autoActivate = false;
             this._forgetSession();
         }
     }
@@ -338,6 +354,9 @@ class desktopCastPlayer {
             // The TV may still be playing; the native side is rejoining it.
             // Keep this player active until that succeeds or gives up.
             console.warn('[desktopCast] connection lost, reconnecting: ' + error);
+            if (!rejoining) {
+                this._activeBeforeLoss = this._playbackManager.getCurrentPlayer?.() === this;
+            }
             return;
         }
 
@@ -365,13 +384,17 @@ class desktopCastPlayer {
             this._command('Identify');
 
             const pending = this._pending;
+            const takeOver = this._autoActivate || (rejoining && this._activeBeforeLoss);
+            this._autoActivate = false;
+            this._activeBeforeLoss = false;
             if (pending && pending.deviceId === deviceId) {
                 this._pending = null;
                 clearTimeout(pending.timer);
                 pending.resolve();
-            } else if (this._playbackManager.getCurrentPlayer?.() !== this) {
-                // Rejoined without a menu choice (after a restart): become the
-                // active player, as Web's Chromecast player does on auto-join.
+            } else if (!pending && takeOver && this._playbackManager.getCurrentPlayer?.() !== this) {
+                // Rejoined without a menu choice (after a restart or a lost
+                // connection): become the active player again, as
+                // Web's Chromecast player does on auto-join.
                 this._playbackManager.setActivePlayer(PlayerName, this.getCurrentTargetInfo());
             }
             this._saveSession();
@@ -381,6 +404,8 @@ class desktopCastPlayer {
         if (state === 'idle') {
             const hadSession = this._sessionActive;
             this._sessionActive = false;
+            this._autoActivate = false;
+            this._activeBeforeLoss = false;
             this._sessionGeneration++;
             this._forgetSession();
             if (this._pending) {
