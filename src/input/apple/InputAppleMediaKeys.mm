@@ -246,6 +246,14 @@ void InputAppleMediaKeys::handleAlbumArtReady(const QByteArray& imageData)
   dictionaryWithDictionary:MPNowPlayingInfoCenter.defaultCenter.nowPlayingInfo];
   info[MPMediaItemPropertyArtwork] = artwork;
   MPNowPlayingInfoCenter.defaultCenter.nowPlayingInfo = info;
+
+#if !__has_feature(objc_arc)
+  // This file is built without ARC: drop the references from alloc, or both leak on
+  // every track. The dictionary keeps the artwork, and the artwork's copy of the
+  // request handler block keeps the image it captured.
+  [artwork release];
+  [nsImage release];
+#endif
 }
 
 ///////////////////////////////////////////////////////////////////////////////////////////////////
