@@ -281,6 +281,7 @@ private:
   qint64 m_durationMs;
   qint64 m_positionMs;
   qint64 m_lastPositionUpdateMs;
+  QVariantList m_lastBufferedRanges; // last list sent with bufferedRangesUpdated
   qint64 m_playbackAudioDelay;
   QQuickWindow* m_window;
   float m_mediaFrameRate;

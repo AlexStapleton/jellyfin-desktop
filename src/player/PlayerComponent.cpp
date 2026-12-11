@@ -1,4 +1,6 @@
 #include "PlayerComponent.h"
+
+#include <cmath>
 #include <QString>
 #include <Qt>
 #include <QDir>
@@ -32,7 +34,10 @@
 #include <interface/vmcs_host/vcgencmd.h>
 #endif
 
-static constexpr qint64 POSITION_UPDATE_INTERVAL_MS = 100;
+// How far the position must move before the page is told. Browsers fire
+// timeupdate about every 250 ms, which is what Jellyfin Web is built for; a seek
+// moves further than this, so it is still reported at once.
+static constexpr qint64 POSITION_UPDATE_INTERVAL_MS = 250;
 
 ///////////////////////////////////////////////////////////////////////////////////////////////////
 static void wakeup_cb(void *context)
@@ -353,6 +358,10 @@ void PlayerComponent::queueMedia(const QString& url, const QVariantMap& options,
 
   command << extraArgs;
 
+  // A new item: report its first position and buffered ranges whatever they are.
+  m_lastPositionUpdateMs = -1;
+  m_lastBufferedRanges.clear();
+
   m_mpv->command( command);
 
   QVariantMap jellyfinMetadata = metadata["metadata"].toMap();
@@ -604,20 +613,27 @@ void PlayerComponent::handleMpvEvent(mpv_event *event)
       }
       else if (strcmp(prop->name, "demuxer-cache-state") == 0 && prop->format == MPV_FORMAT_NODE)
       {
-        constexpr double ticksPerSecond = 10000000.0; // 100ns ticks (Jellyfin's internal unit)
+        constexpr qint64 ticksPerSecond = 10000000; // 100ns ticks (Jellyfin's internal unit)
         auto *node = static_cast<mpv_node*>(prop->data);
         QVariantMap cacheState = mpv::qt::node_to_variant(node).toMap();
         QVariantList seekableRanges = cacheState[QStringLiteral("seekable-ranges")].toList();
+        // mpv updates the cache state many times a second while reading ahead.
+        // The page only draws the ranges on the seek bar, so whole seconds are
+        // enough, and an unchanged list isn't sent again.
         QVariantList ranges;
         for (const QVariant &entry : seekableRanges)
         {
           QVariantMap rangeMap = entry.toMap();
           QVariantMap r;
-          r[QStringLiteral("start")] = static_cast<qint64>(rangeMap[QStringLiteral("start")].toDouble() * ticksPerSecond);
-          r[QStringLiteral("end")] = static_cast<qint64>(rangeMap[QStringLiteral("end")].toDouble() * ticksPerSecond);
+          r[QStringLiteral("start")] = static_cast<qint64>(std::floor(rangeMap[QStringLiteral("start")].toDouble())) * ticksPerSecond;
+          r[QStringLiteral("end")] = static_cast<qint64>(std::floor(rangeMap[QStringLiteral("end")].toDouble())) * ticksPerSecond;
           ranges.append(r);
         }
-        emit bufferedRangesUpdated(ranges);
+        if (ranges != m_lastBufferedRanges)
+        {
+          m_lastBufferedRanges = ranges;
+          emit bufferedRangesUpdated(ranges);
+        }
       }
       else if (strcmp(prop->name, "video-dec-params") == 0)
       {
@@ -1573,7 +1589,9 @@ void PlayerComponent::setVideoConfiguration()
   m_mpv->setProperty( "demuxer-max-bytes", cache.toInt() * 1024 * 1024);
 
   updateVideoAspectSettings();
-  setOtherConfiguration();
+  // The custom options (setOtherConfiguration) go last so they override these.
+  // Every caller applies them right after: updateVideoConfiguration,
+  // updateConfiguration and the initial setup.
 }
 
 
