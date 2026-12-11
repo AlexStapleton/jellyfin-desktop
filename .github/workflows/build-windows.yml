@@ -35,6 +35,14 @@ on:
       - '**.md'
       - 'docs/**'
 
+# A newer push to the same non-master branch cancels the older push build.
+# Everything else (master, workflow_dispatch, and runs called by
+# release-windows.yml or build.yml, where github.workflow is the caller's name)
+# gets a group of its own run and is never cancelled.
+concurrency:
+  group: ${{ (github.workflow == 'build-windows' && github.event_name == 'push' && github.ref != 'refs/heads/master') && format('build-windows-{0}', github.ref) || format('build-windows-run-{0}-{1}', github.run_id, github.run_attempt) }}
+  cancel-in-progress: ${{ github.workflow == 'build-windows' && github.event_name == 'push' && github.ref != 'refs/heads/master' }}
+
 jobs:
   # claude/** branches are usually pushed together with master at the same
   # commit, which built Windows twice. For a claude/** push, wait briefly and
