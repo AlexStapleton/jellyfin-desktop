@@ -31,15 +31,22 @@ jobs:
         cd build
         ctest --output-on-failure
 
+    # Runs only when the tests passed (a failed ctest step fails the job first).
+    # lcov 2.x on ubuntu-latest reports "inconsistent" data for lambdas and
+    # inlined Qt headers (e.g. a function not hit while its line is) and treats
+    # it as an error. That is a gcov/lcov quirk, not a test result, so ignore it;
+    # naming it twice also silences the warning. These categories need lcov 2.x.
     - name: Collect coverage
       run: |
+        lcov --version
         lcov --capture --directory build --output-file coverage.info \
-          --ignore-errors mismatch
+          --ignore-errors mismatch,inconsistent,inconsistent
         lcov --remove coverage.info \
           '/usr/*' '*/external/*' '*/tests/*' '*/build/*' \
           --output-file coverage.info \
-          --ignore-errors unused
-        lcov --summary coverage.info 2>&1 | grep -v 'no data found' > coverage_summary.txt
+          --ignore-errors unused,inconsistent,inconsistent
+        lcov --summary coverage.info --ignore-errors inconsistent,inconsistent 2>&1 \
+          | grep -v 'no data found' > coverage_summary.txt
 
     - name: Save PR number
       if: github.event_name == 'pull_request'

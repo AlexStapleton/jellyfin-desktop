@@ -12,12 +12,17 @@ jobs:
       github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
     permissions:
-      pull-requests: write
+      actions: read          # download an artifact from another run
+      pull-requests: write   # post the comment
     steps:
+    # The artifact comes from a pull_request run, which a fork PR controls, so
+    # treat its contents as untrusted: check the PR number and that the PR's
+    # head is the commit that run tested, and keep the summary inside its fence.
     - name: Download coverage artifact
       uses: actions/download-artifact@v8
       with:
         name: coverage
+        path: coverage-artifact
         run-id: ${{ github.event.workflow_run.id }}
         github-token: ${{ github.token }}
 
@@ -25,13 +30,26 @@ jobs:
       env:
         GH_TOKEN: ${{ github.token }}
         GH_REPO: ${{ github.repository }}
+        RUN_HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
       run: |
-        PR=$(cat pr_number.txt)
+        set -euo pipefail
+        PR="$(head -c 32 coverage-artifact/pr_number.txt | tr -d '[:space:]')"
+        if [[ ! "$PR" =~ ^[1-9][0-9]{0,9}$ ]]; then
+          echo "::error::pr_number.txt does not hold a PR number."
+          exit 1
+        fi
+        PR_HEAD_SHA="$(gh api "repos/$GH_REPO/pulls/$PR" --jq .head.sha)"
+        if [[ "$PR_HEAD_SHA" != "$RUN_HEAD_SHA" ]]; then
+          echo "::notice::PR #$PR head is $PR_HEAD_SHA, not the tested $RUN_HEAD_SHA; not commenting."
+          exit 0
+        fi
         {
           echo "## Test Coverage"
           echo ""
           echo '```'
-          cat coverage_summary.txt
+          # Drop backticks so the text cannot close the fence, and cap the size.
+          head -c 8000 coverage-artifact/coverage_summary.txt | tr -d '`'
+          echo ""
           echo '```'
         } > comment_body.md
         gh pr comment "$PR" --body-file comment_body.md
