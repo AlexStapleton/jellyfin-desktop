@@ -3,8 +3,12 @@ name: build-linux
 # Builds .deb packages for Ubuntu and Debian. The signing and upload steps
 # publish to the upstream Jellyfin repository server with upstream secrets, so
 # they only run in jellyfin/jellyfin-desktop; elsewhere (e.g. a fork) the job
-# just builds and archives the packages. Ubuntu oracular (24.10) and plucky
-# (25.04) are end of life and their archives have moved, so they are dropped.
+# just builds and archives the packages.
+#
+# The bundled MpvQt (1.2.1) needs Qt 6.7 or newer (debian/control says so), so
+# only releases that ship it are built: Ubuntu 26.04 resolute (Qt 6.10) and
+# Debian 13 trixie (Qt 6.8). Ubuntu jammy and noble and Debian bookworm have
+# Qt 6.2-6.4 and can't build it; a trixie build was tested on 2026-12-11.
 
 on:
   workflow_call:
@@ -14,7 +18,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        tag: [noble, jammy]
+        tag: [resolute]
     runs-on: "ubuntu-latest"
     steps:
     - uses: actions/checkout@v7
@@ -93,7 +97,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        tag: [bookworm, trixie]
+        tag: [trixie]
     runs-on: "ubuntu-latest"
     steps:
     - uses: actions/checkout@v7

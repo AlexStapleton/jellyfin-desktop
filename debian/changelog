@@ -1,3 +1,18 @@
+jellyfin-desktop (2.1.0~pre2+fork3-1) unstable; urgency=medium
+
+  * Fork build of 2.1.0-pre2 (github.com/AlexStapleton/jellyfin-desktop),
+    release v2.1.0-pre2-fork.3
+  * Add a native Chromecast sender
+  * Restrict what the web page can do through the native bridge
+  * Build MpvQt statically from the bundled submodule
+  * Fix a memory leak on every mpv property change and command
+  * Fix MPRIS showing the previous item's artwork and length
+  * Hold-to-repeat only repeats navigation, seeking, volume and delays
+  * Check this fork's releases for updates
+  * See docs/reviews/2026-12-11-full-review.md for the full list
+
+ -- Jellyfin Desktop fork <noreply@github.com>  Fri, 11 Dec 2026 12:00:00 +0000
+
 jellyfin-desktop (2.0.0-1) unstable; urgency=medium
 
   * Rename to Jellyfin Desktop
