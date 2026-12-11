@@ -17,7 +17,17 @@ bool DisplayManagerX11::initialize()
   if (resources)
     XRRFreeScreenResources(resources);
 
-  resources = XRRGetScreenResources(xdisplay, RootWindow(xdisplay, DefaultScreen(xdisplay)));
+  // XRRGetScreenResources() makes the X server re-probe every output, which can take
+  // a noticeable time; the server's current view is enough here. Fall back to a probe
+  // only if the server hasn't got one yet.
+  Window root = RootWindow(xdisplay, DefaultScreen(xdisplay));
+  resources = XRRGetScreenResourcesCurrent(xdisplay, root);
+  if (!resources || resources->noutput == 0)
+  {
+    if (resources)
+      XRRFreeScreenResources(resources);
+    resources = XRRGetScreenResources(xdisplay, root);
+  }
   if (!resources)
     return false;
 
