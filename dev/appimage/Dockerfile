@@ -1,32 +1,49 @@
 # Build with:
 #   docker build --target artifact --output type=local,dest=<dir> -f dev/appimage/Dockerfile .
-# which writes <dir>/JellyfinDesktop-x86_64.AppImage (see build.sh).
+# which writes <dir>/JellyfinDesktop-x86_64.AppImage (see build.sh). The source
+# tree must have its submodules checked out (external/mpvqt).
 
-FROM archlinux:latest AS build
+# Base image pinned by digest (archlinux:latest as of 2026-12-07; Docker Hub's
+# tag page and mirror.gcr.io agreed). Arch is rolling and the build upgrades
+# everything below, so the pin only fixes the starting point; move it now and
+# then (docker buildx imagetools inspect archlinux:latest).
+FROM archlinux:latest@sha256:7ce4d7b3fadf988721f261c0905557907eaa30f6edc3ada279b0515cdfe567bc AS build
 
-# Install build + runtime dependencies (aligned with the AUR PKGBUILD)
-RUN pacman -Syu --noconfirm && \
+# Install build + runtime dependencies (aligned with the AUR PKGBUILD). MpvQt
+# is built from the external/mpvqt submodule (USE_STATIC_MPVQT) with the leak
+# fixes in external/CMakeLists.txt, not taken from Arch's mpvqt package.
+# The keyring goes first so an older pinned image can verify current packages.
+RUN pacman -Sy --noconfirm archlinux-keyring && \
+    pacman -Su --noconfirm && \
     pacman -S --noconfirm --needed \
     base-devel cmake git ninja \
     qt6-webengine qt6-declarative \
-    mpv mpvqt libcec sdl2 p8-platform protobuf qt6-serialport \
+    mpv libcec sdl2 p8-platform protobuf qt6-serialport \
     wget file patchelf desktop-file-utils librsvg && \
     pacman -Scc --noconfirm
 
-# Download and extract appimagetool (no FUSE in Docker)
+# Download and extract appimagetool (no FUSE in Docker). Pinned to a release
+# and checked by SHA-256; to update, change both values (sha256sum of the
+# release's appimagetool-x86_64.AppImage).
+ARG APPIMAGETOOL_VERSION=1.9.1
+ARG APPIMAGETOOL_SHA256=ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0
 WORKDIR /opt/tools
-RUN wget -q "https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage" && \
+RUN wget -q "https://github.com/AppImage/appimagetool/releases/download/${APPIMAGETOOL_VERSION}/appimagetool-x86_64.AppImage" && \
+    echo "${APPIMAGETOOL_SHA256}  appimagetool-x86_64.AppImage" | sha256sum -c - && \
     chmod +x appimagetool-x86_64.AppImage && \
     ./appimagetool-x86_64.AppImage --appimage-extract && \
     mv squashfs-root appimagetool && rm appimagetool-x86_64.AppImage
 
 # Build and install
 COPY . /src
+RUN test -f /src/external/mpvqt/CMakeLists.txt || \
+    { echo "external/mpvqt is empty: check out submodules (git submodule update --init)" >&2; exit 1; }
 WORKDIR /build
 RUN cmake -G Ninja \
     -DCMAKE_BUILD_TYPE=Release \
     -DCMAKE_INSTALL_PREFIX=/usr \
     -DCMAKE_SKIP_RPATH=1 \
+    -DUSE_STATIC_MPVQT=ON \
     -Wno-dev \
     /src && \
     ninja && \

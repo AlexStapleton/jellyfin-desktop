@@ -16,6 +16,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
     - uses: actions/checkout@v7
+      with:
+        # The AppImage builds MpvQt from external/mpvqt (USE_STATIC_MPVQT).
+        submodules: recursive
     - name: Build AppImage
       # Exports only the Dockerfile's artifact stage (the AppImage) into
       # output/ instead of saving the whole build image and running it.
