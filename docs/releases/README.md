@@ -3,7 +3,7 @@
 Releases of this fork are built and published by the **Release Windows build** workflow ([release-windows.yml](../../.github/workflows/release-windows.yml)). It runs only when someone starts it.
 
 1. Add the release notes as `docs/releases/<tag>.md` on the branch to release, for example `docs/releases/v2.1.0-pre2-fork.1.md`. Write the body only. The workflow appends a **Build** section with the exact commit and run link.
-2. On GitHub, open **Actions → Release Windows build → Run workflow**. Choose the branch to release (`master`, or the development branch it was prepared on), enter the tag, and leave **Mark as a pre-release** ticked for test builds.
+2. On GitHub, open **Actions → Release Windows build → Run workflow**. Choose `master` as the branch to release (it holds all fork work), enter the tag, and leave **Mark as a pre-release** ticked for test builds.
 3. The workflow then:
    - checks that the tag is new and its notes file exists;
    - builds the Windows app with [build-windows.yml](../../.github/workflows/build-windows.yml), which runs the Windows unit tests and the portable package check;

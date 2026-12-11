@@ -8,7 +8,7 @@ The [implementation specs](docs/specs/README.md) define task IDs, code entry poi
 
 ## Current state (2026-12-10)
 
-**Working branch:** `claude/sleepy-bardeen-yxb1o7` holds all fork work, and fork `master` was fast-forwarded to it at `6aa261b`. It combines `codex/windows-combined` (packaging, bridge, artwork, connection retry, and mpvqt shutdown changes), `codex/cast-probe` (the standalone Cast probe), and upstream `master` at [`1539cc8`](https://github.com/jellyfin/jellyfin-desktop/commit/1539cc8). The upstream merge had no conflicts. The individual `codex/*` branches are kept for history. Start new work from the working branch.
+**Working branch:** fork `master` holds all fork work (last fast-forwarded on 2026-12-11). Start new work from it. It combines `codex/windows-combined` (packaging, bridge, artwork, connection retry, and mpvqt shutdown changes), `codex/cast-probe` (the standalone Cast probe), and upstream `master` at [`1539cc8`](https://github.com/jellyfin/jellyfin-desktop/commit/1539cc8). The upstream merge had no conflicts. The individual `codex/*` branches were merged in full and are being removed (2026-12-11); their last commits remain in `master`'s history.
 
 **Verified on the working branch:** Linux build with Qt 6.9.3 and the pinned mpvqt submodule, no compiler warnings, all five CTest targets (37 checks in `test_systemcomponent`, 27 in `test_cast`), and the connection screen rendering under Xvfb. Ubuntu 24.04's packaged Qt 6.4 cannot build the pinned mpvqt 1.2.1, so the cloud build installs Qt 6.9.3 with aqtinstall to match the Windows pin. Windows CI also runs on `claude/**` branches of the fork.
 
@@ -55,7 +55,7 @@ The first milestone is a Windows build with recorded packaging, playback, and se
 
 **Fix branch CI run:** [Run 46086259113](https://github.com/AlexStapleton/jellyfin-desktop/actions/runs/46086259113) succeeded at `e0a4cdfd073c6e1b47bec40b3817147775b99509` and published `windows-x64-portable` (artifact 15239775530, published SHA-256 `850656d25a106d555e368981ef2a301159b0318abf5707700aec36f3ed50a41c`).
 
-**CI verification:** Commit `cfa32b2` adds Windows CTest, a portable ZIP contents check, and a push trigger for the fork's `codex/windows-*` branches. [Verification run 46087446979](https://github.com/AlexStapleton/jellyfin-desktop/actions/runs/46087446979) passed, including the archive check for `ControlsDelegates/qmldir` and `ToolTip.qml`. Rendering the dialogs on Windows still needs verification.
+**CI verification:** Commit `cfa32b2` adds Windows CTest, a portable ZIP contents check, and a push trigger for the fork's `codex/windows-*` branches (that trigger was removed on 2026-12-11 with the branches). [Verification run 46087446979](https://github.com/AlexStapleton/jellyfin-desktop/actions/runs/46087446979) passed, including the archive check for `ControlsDelegates/qmldir` and `ToolTip.qml`. Rendering the dialogs on Windows still needs verification.
 
 **Combined preview:** `dc9d5f9` combines the packaging, bridge, and artwork changes. Linux CTest passed. The preview signed in, played a title with a text subtitle, loaded native artwork, handled remote playback commands, and exited cleanly on both fixture servers. [Windows preview run 46107493498](https://github.com/AlexStapleton/jellyfin-desktop/actions/runs/46107493498) passed Windows CTest and ZIP checks, and published `windows-x64-portable` (artifact 15247863704, published SHA-256 `54989103f98fc3e343e20fa959610cd8b9554e9eb9da36275796aa70399ea300`).
 
@@ -115,7 +115,7 @@ Run these checks with the packaged Windows client against Server **12.4**. Windo
 
 ## 5. Prove Desktop-to-Chromecast on a real receiver
 
-**CAST-1 partial result:** The combined Windows build showed **No cast targets available**. The standalone probe on the same PC discovered Den TV, connected, signed in to Jellyfin, found the chosen movie, and launched the Jellyfin receiver. The TV showed **Ready to Cast** and the movie did not start. Playback and stop still need verification. [Probe instructions](https://github.com/AlexStapleton/jellyfin-desktop/tree/codex/cast-probe/dev/cast)
+**CAST-1 partial result:** The combined Windows build showed **No cast targets available**. The standalone probe on the same PC discovered Den TV, connected, signed in to Jellyfin, found the chosen movie, and launched the Jellyfin receiver. The TV showed **Ready to Cast** and the movie did not start. Playback and stop still need verification. [Probe instructions](https://github.com/AlexStapleton/jellyfin-desktop/tree/master/dev/cast)
 
 **CAST probe follow-up:** `c4c56ad` added Jellyfin Web's Identify command and a socket write result. The later wire comparison found an extra layer of JSON quoting in this revision. [Windows probe build](https://github.com/AlexStapleton/jellyfin-desktop/actions/runs/46122198147)
 
