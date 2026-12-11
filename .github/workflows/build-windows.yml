@@ -184,6 +184,11 @@ jobs:
         lib /def:mpv\mpv.def /out:mpv\libmpv-2.dll.lib /MACHINE:${{ matrix.machine }}
         ninja
         if errorlevel 1 exit /b 1
+        REM libmpv-2.dll must be delay-loaded (src/CMakeLists.txt) so the app can
+        REM pick the AVX2 or fallback build at startup. dumpbin lists such DLLs
+        REM under "delay load dependencies"; fail if it moved to normal imports.
+        powershell -NoProfile -Command "$o = dumpbin /dependents 'src\Jellyfin Desktop.exe' | Out-String; if ($o -notmatch '(?s)delay load dependencies:.*libmpv-2\.dll') { Write-Host $o; Write-Host '::error::libmpv-2.dll is not a delay-load dependency of Jellyfin Desktop.exe'; exit 1 }"
+        if errorlevel 1 exit /b 1
         set "PATH=%CD%\mpv;%PATH%"
         ctest --output-on-failure --no-tests=error
         if errorlevel 1 exit /b 1
