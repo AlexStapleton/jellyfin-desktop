@@ -74,9 +74,24 @@ Desktop now implements the sender itself, because Qt WebEngine cannot provide `c
 ## Playback stops part-way through a film (open, 2026-12-10)
 
 **Symptom.** Black Panther cast from Desktop to a real Chromecast (Loft TV)
-stopped twice, at 6:19 and 5:50 into the film, a few minutes after starting
-from 0:00. The TV went back to "Ready to Cast"; Desktop stayed connected. A
-third cast, started at 21:30, played for more than 50 minutes.
+stopped twice, at 6:19 and 5:50 into the film. The TV went back to "Ready to
+Cast"; Desktop stayed connected. A third cast, started at 21:30, played for
+more than 50 minutes.
+
+**The stops follow the position in the film, not elapsed time** (from the
+server log's start and stop times and ffmpeg command lines):
+
+| Run | Server conversion starts at | Time playing | Stopped at |
+|---|---|---|---|
+| 1 | 0:00 | 6 min 46 s | 6:19 |
+| 2 | 0:00, the TV resumed part-way in | 3 min 35 s | 5:50 |
+| 3 | 21:30, a separate conversion | 50+ min | — |
+
+Runs 1 and 2 played for very different times but stopped within 30 s of each
+other in the film. The TV loads about 30 s ahead of what it shows, so a bad
+piece at about 6:20–6:30 (pieces 63–65 at 6 s each) would fit both. Run 3
+never passed through that part of the film, so it does not count against a
+stream fault there.
 
 **What the server log shows** (Jellyfin 12.4, read against the server source):
 
@@ -109,6 +124,12 @@ own Chromecast player, `plugins/chromecastPlayer/plugin.js`):
 - Desktop lists `EndSession` in its supported commands, so **Disconnect → Yes**
   also stops the TV, where the official sender leaves it playing. This is
   intentional and is not involved here.
+- The native channel (`src/cast/CastSession.cpp`) sends a heartbeat every 5 s
+  and answers the receiver's. It ends a session only on a `CLOSE`, a receiver
+  status without the Jellyfin app, 30 s with no message, or a socket error,
+  and each of those also returns Desktop to local playback. Desktop stayed
+  connected, so none of them happened. The channel carries commands and
+  status only; the TV fetches the video from the server itself.
 - The Desktop sender never sends `Stop` on its own. Shared Jellyfin Web code
   can call `stop()` on whichever player is active, Cast included, and the
   official sender is exposed to the same calls:
@@ -133,8 +154,8 @@ own Chromecast player, `plugins/chromecastPlayer/plugin.js`):
   21.33 ms (one AAC frame) minus 16 ticks is exactly 21 ms, which suggests the
   source's audio timestamps are rounded to whole milliseconds. The muxer moves
   that packet by 17 ticks and drops nothing. The run that played for 50
-  minutes had the same warnings throughout, so they are probably not the
-  cause. This explanation comes from FFmpeg's `movenc.c` as recalled; it has
+  minutes had the same warnings throughout, so these warnings alone are
+  probably not the cause. This explanation comes from FFmpeg's `movenc.c` as recalled; it has
   not been checked against that version's source.
 - Reproduced with jellyfin-ffmpeg 8.1.3 and the server's exact command on
   synthetic files: clean audio gives no warnings. A backward audio step of
@@ -143,12 +164,15 @@ own Chromecast player, `plugins/chromecastPlayer/plugin.js`):
 
 **Still open:**
 
-- Is it the film or the elapsed time? Cast Black Panther and seek to 5:00. If
-  it stops around 5:50–6:20 again, the problem is in that part of the stream.
-- Check that part of the file on the server with
-  [`dev/cast/check-stream.sh`](../../dev/cast/check-stream.sh).
-- Was Jellyfin Web being browsed in Desktop when it stopped, with theme music
-  enabled? If so, the `stopIfPlaying` path above applies.
+- Check 5:00–7:30 of the file on the server with
+  [`dev/cast/check-stream.sh`](../../dev/cast/check-stream.sh)
+  (`300 450`).
+- Confirm on the TV: cast Black Panther and seek to 5:00. It should stop
+  between 5:50 and 6:30 if the stream is at fault.
+- Media segments (intro and outro skipping), which seek or skip tracks on any
+  player by position, are ruled out: the item reports `HasSegments: false`.
+- Theme music (`stopIfPlaying` above) depends on browsing, so it would not
+  stop two runs at the same point in the film. It is unlikely.
 - Does the same film stop at the same point when cast from the phone app?
 - If the stream is at fault: try TS segments instead of fMP4. Changing
   `SegmentContainer=mp4` to `ts` in the receiver's profile or request would
