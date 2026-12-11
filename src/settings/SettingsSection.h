@@ -63,6 +63,8 @@ public:
   Q_SIGNAL void valuesUpdated(const QVariantMap& values);
 
 protected:
+  // Relays a change to the page through SettingsComponent::sectionValueUpdate.
+  void notifyPage(const QVariantMap& updatedValues);
   // if the value is _not_ removed, _and_ changes, it's added to updatedValues
   void resetValueNoNotify(const QString& key, QVariantMap& updatedValues);
 

@@ -16,7 +16,6 @@
     "KEY_BUTTON_2": "cycle_audio",
 
     // Y
-    "KEY_BUTTON_3": "cycle_subtitle",
     "KEY_BUTTON_3": "search",
 
     // LB
@@ -58,7 +57,6 @@
     // right thumbstick axis
     "KEY_AXIS_3_UP": "increase_volume",
     "KEY_AXIS_3_DOWN": "decrease_volume",
-    "KEY_AXIS_5_UP": "decrease_audio_delay",
     "KEY_AXIS_5_DOWN": "increase_audio_delay",
 
     // left trigger

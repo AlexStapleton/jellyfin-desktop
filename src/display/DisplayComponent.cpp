@@ -27,6 +27,15 @@ DisplayComponent::DisplayComponent(QObject* parent) : ComponentBase(parent), m_i
   m_lastVideoMode = -1;
   m_lastDisplay = -1;
   m_applicationWindow = nullptr;
+
+  // Quitting during playback skipped the end-of-file restore, and on X11 an XRandR
+  // mode change outlives the process. Put the display back on the way out.
+  if (QCoreApplication::instance())
+    connect(QCoreApplication::instance(), &QCoreApplication::aboutToQuit, this, [this]()
+    {
+      if (m_lastVideoMode >= 0)
+        restorePreviousVideoMode();
+    });
 }
 
 ///////////////////////////////////////////////////////////////////////////////////////////////////
@@ -206,6 +215,11 @@ double DisplayComponent::currentRefreshRate()
 //////////////////////////////////////////////////////////////////////////////////////////////////
 bool DisplayComponent::restorePreviousVideoMode()
 {
+  // Nothing was switched (auto-switch off, or no switch for this file): don't
+  // re-enumerate every display mode after each playback.
+  if (m_lastVideoMode < 0)
+    return false;
+
   initializeDisplayManager();
 
   if (!m_displayManager)

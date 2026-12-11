@@ -59,7 +59,7 @@ void SettingsSection::setValues(const QVariant& values)
   if (updatedValues.size() > 0)
   {
     emit valuesUpdated(updatedValues);
-    emit SettingsComponent::Get().sectionValueUpdate(m_sectionID, updatedValues);
+    notifyPage(updatedValues);
   }
 }
 
@@ -100,6 +100,16 @@ QVariantList SettingsSection::possibleValues(const QString& key)
 }
 
 ///////////////////////////////////////////////////////////////////////////////////////////////////
+void SettingsSection::notifyPage(const QVariantMap& updatedValues)
+{
+  // The window state section changes on every move and resize step. Nothing in the
+  // page uses it, and relaying it made the page re-serialise every setting each time.
+  if (m_sectionID == SETTINGS_SECTION_STATE)
+    return;
+  emit SettingsComponent::Get().sectionValueUpdate(m_sectionID, updatedValues);
+}
+
+///////////////////////////////////////////////////////////////////////////////////////////////////
 bool SettingsSection::setValue(const QString& key, const QVariant& value)
 {
   if (key == "index")
@@ -131,7 +141,7 @@ void SettingsSection::setValueNoSave(const QString& key, const QVariant& value)
   updatedValues[key] = value;
 
   emit valuesUpdated(updatedValues);
-  emit SettingsComponent::Get().sectionValueUpdate(m_sectionID, updatedValues);
+  notifyPage(updatedValues);
 }
 
 ///////////////////////////////////////////////////////////////////////////////////////////////////

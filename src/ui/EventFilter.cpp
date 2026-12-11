@@ -122,8 +122,9 @@ bool EventFilter::eventFilter(QObject* watched, QEvent* event)
     }
 
     // Block zoom keyboard shortcuts when zoom is disabled (but allow Ctrl+0 reset)
-    bool allowZoom = SettingsComponent::Get().value(SETTINGS_SECTION_MAIN, "allowBrowserZoom").toBool();
-    if (!allowZoom && (event->type() == QEvent::KeyPress || event->type() == QEvent::ShortcutOverride))
+    // (Checked only for key events: this filter sees every mouse move too.)
+    if ((event->type() == QEvent::KeyPress || event->type() == QEvent::ShortcutOverride) &&
+        !SettingsComponent::Get().value(SETTINGS_SECTION_MAIN, "allowBrowserZoom").toBool())
     {
       QKeyEvent* key = dynamic_cast<QKeyEvent*>(event);
       if (key && (key->modifiers() & Qt::ControlModifier))
@@ -135,7 +136,8 @@ bool EventFilter::eventFilter(QObject* watched, QEvent* event)
     }
 
     // Block Ctrl+scroll zoom when zoom is disabled
-    if (!allowZoom && event->type() == QEvent::Wheel)
+    if (event->type() == QEvent::Wheel &&
+        !SettingsComponent::Get().value(SETTINGS_SECTION_MAIN, "allowBrowserZoom").toBool())
     {
       QWheelEvent* wheel = dynamic_cast<QWheelEvent*>(event);
       if (wheel && (wheel->modifiers() & Qt::ControlModifier))

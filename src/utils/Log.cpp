@@ -70,6 +70,13 @@ static void qtMessageOutput(QtMsgType type, const QMessageLogContext& context, c
     Log::CensorAuthTokens(fileMessage);
     logFile->write(fileMessage.toUtf8() + '\n');
     logFile->flush();
+
+    // Logs used to rotate only at startup, so a long session at the default debug
+    // level could grow one file without limit. Roll over to .log.1 at 50 MB (only
+    // once the session writes to the main log; the startup file is renamed later).
+    static constexpr qint64 MaxLogBytes = 50LL * 1024 * 1024;
+    if (tempLogPath.isEmpty() && logFile->pos() > MaxLogBytes)
+      Log::RotateLog();
   }
 
   if (type == QtFatalMsg)
