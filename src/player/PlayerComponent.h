@@ -267,7 +267,8 @@ private:
   void appendAudioFormat(QTextStream& info, const QString& property) const;
   void updateVideoAspectSettings();
   QVariantList findStreamsForURL(const QString &url);
-  void reselectStream(const QVariant &streamSelection, MediaType target);
+  // addMissing: queue sub-add/audio-add for an external file that isn't loaded yet.
+  void reselectStream(const QVariant &streamSelection, MediaType target, bool addMissing = true);
 
   MpvController* m_mpv = nullptr;
 
@@ -298,6 +299,10 @@ private:
   QVariantMap m_serverMediaInfo;
   QVariant m_currentSubtitleStream;
   QVariant m_currentAudioStream;
+  // Bumped whenever the selection (or the file) changes, and passed with the async
+  // sub-add/audio-add, so a download that finishes late doesn't override a newer choice.
+  quint64 m_subtitleAddGeneration = 0;
+  quint64 m_audioAddGeneration = 0;
   QRect m_videoRectangle;
 
   QVariantList m_webPlaylist;

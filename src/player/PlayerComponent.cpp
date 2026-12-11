@@ -39,6 +39,13 @@
 // moves further than this, so it is still reported at once.
 static constexpr qint64 POSITION_UPDATE_INTERVAL_MS = 250;
 
+// reply_userdata of the async sub-add/audio-add: the low bits tell the track type
+// (0 = not one of ours), the rest is the selection generation it was issued for.
+static constexpr quint64 kSubtitleAddReply = 1;
+static constexpr quint64 kAudioAddReply = 2;
+static constexpr quint64 kStreamAddReplyMask = 3;
+static constexpr int kStreamAddReplyShift = 2;
+
 ///////////////////////////////////////////////////////////////////////////////////////////////////
 static void wakeup_cb(void *context)
 {
@@ -336,6 +343,9 @@ void PlayerComponent::queueMedia(const QString& url, const QVariantMap& options,
 
   m_currentSubtitleStream = subtitleStream;
   m_currentAudioStream = audioStream;
+  // External files still downloading for the previous item must not select anything.
+  ++m_subtitleAddGeneration;
+  ++m_audioAddGeneration;
 
   if (metadata["type"] == "music")
     extraArgs += "vid=no,";
@@ -706,9 +716,32 @@ void PlayerComponent::handleMpvEvent(mpv_event *event)
     }
     case MPV_EVENT_COMMAND_REPLY:
     {
-      // Replies to asynchronous commands (adding external subtitle/audio files).
+      // Replies to the asynchronous sub-add/audio-add (see reselectStream). The track is
+      // added without selecting it; select it now unless the user (or a new item)
+      // changed the selection while it was downloading.
+      const quint64 userdata = event->reply_userdata;
+      const bool isSubtitle = (userdata & kStreamAddReplyMask) == kSubtitleAddReply;
+      const bool isAudio = (userdata & kStreamAddReplyMask) == kAudioAddReply;
+      if (!isSubtitle && !isAudio)
+        break;
+      const quint64 generation = userdata >> kStreamAddReplyShift;
+      const bool current = generation == (isSubtitle ? m_subtitleAddGeneration : m_audioAddGeneration);
       if (event->error < 0)
-        qWarning() << "mpv command failed:" << mpv_error_string(event->error);
+      {
+        // Requests aborted by a new item or superseded by a newer selection are
+        // expected (an abort is reported as a plain command error), so only a failure
+        // of the current selection is worth a warning.
+        if (current)
+          qWarning() << "Adding external" << (isSubtitle ? "subtitle" : "audio")
+                     << "failed:" << mpv_error_string(event->error);
+        break;
+      }
+      if (!current)
+        break;
+      if (isSubtitle)
+        reselectStream(m_currentSubtitleStream, MediaType::Subtitle, false);
+      else
+        reselectStream(m_currentAudioStream, MediaType::Audio, false);
       break;
     }
 #if MPV_CLIENT_API_VERSION >= MPV_MAKE_VERSION(1, 100)
@@ -1015,7 +1048,7 @@ bool PlayerComponent::hasTrack(const QString& type, int id)
 }
 
 ///////////////////////////////////////////////////////////////////////////////////////////////////
-void PlayerComponent::reselectStream(const QVariant &streamSelection, MediaType target)
+void PlayerComponent::reselectStream(const QVariant &streamSelection, MediaType target, bool addMissing)
 {
   if (!m_mpv) {
     qWarning() << "PlayerComponent::reselectStream: mpv not initialized yet";
@@ -1090,22 +1123,25 @@ void PlayerComponent::reselectStream(const QVariant &streamSelection, MediaType 
     return;
   }
 
-  if (!streamName.isEmpty())
+  if (!streamName.isEmpty() && addMissing)
   {
     auto streams = findStreamsForURL(streamName);
     if (streams.isEmpty())
     {
       // Asynchronous: a synchronous sub-add/audio-add doesn't return until mpv has
       // downloaded the file, which froze the whole window (this runs on the GUI
-      // thread). Without a track id from the page, let mpv select the new track
-      // itself when it arrives ("select"); otherwise just add it ("auto") and the
-      // id is selected below.
+      // thread). The track is only added ("auto", never "select"): when the reply
+      // arrives, MPV_EVENT_COMMAND_REPLY selects it if this selection is still the
+      // current one, which the generation in the reply userdata tells.
       // (mpv copies the arguments, so the local buffers can go out of scope.)
       const QByteArray command = streamAddCommandName.toUtf8();
       const QByteArray url = streamName.toUtf8();
-      const char* args[] = {command.constData(), url.constData(),
-                            streamID.isEmpty() ? "select" : "auto", nullptr};
-      mpv_command_async(m_mpv->mpv(), 0, args);
+      const char* args[] = {command.constData(), url.constData(), "auto", nullptr};
+      const bool isSubtitle = target == MediaType::Subtitle;
+      const quint64 generation = isSubtitle ? m_subtitleAddGeneration : m_audioAddGeneration;
+      const quint64 userdata = (generation << kStreamAddReplyShift)
+                               | (isSubtitle ? kSubtitleAddReply : kAudioAddReply);
+      mpv_command_async(m_mpv->mpv(), userdata, args);
     }
   }
 
@@ -1141,6 +1177,7 @@ void PlayerComponent::reselectStream(const QVariant &streamSelection, MediaType 
 void PlayerComponent::setSubtitleStream(const QVariant &subtitleStream)
 {
   m_currentSubtitleStream = subtitleStream;
+  ++m_subtitleAddGeneration;
   reselectStream(m_currentSubtitleStream, MediaType::Subtitle);
 }
 
@@ -1148,6 +1185,7 @@ void PlayerComponent::setSubtitleStream(const QVariant &subtitleStream)
 void PlayerComponent::setAudioStream(const QVariant &audioStream)
 {
   m_currentAudioStream = audioStream;
+  ++m_audioAddGeneration;
   reselectStream(m_currentAudioStream, MediaType::Audio);
 }
 
