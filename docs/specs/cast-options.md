@@ -219,9 +219,18 @@ Wikipedia's Chromecast article). Google lists it as playing H.264 up to level
 ([Supported Media](https://developers.google.com/cast/docs/media)). The
 receiver asks the device about each resolution and about HDR
 (`getMaxResolutionSupported`, `hasHdrSupport` in `codecSupportHelper.ts`). The
-device answers for itself **and the screen it is plugged into**. For 1917 the
-server scaled to 1920×800 and tone-mapped HDR to SDR, so the Ultra reported
-at most 1080p and no HDR. That happens when the TV, or the HDMI port or cable,
-offers only 1080p SDR. On this setup, then, every 4K or HDR file needs the
-video conversion that currently fails on the server, as do AV1 files, H.264
-above level 4.2, and files with picture-based subtitles turned on.
+device answers for itself **and the screen it is plugged into**. The Loft TV
+is 4K but not HDR, so (`deviceprofileBuilder.ts`, per codec):
+
+- HEVC is allowed up to 4K, SDR only. H.264 is allowed only up to level 4.2,
+  which is 1080p. HDR10, HLG and Dolby Vision are not allowed at all.
+- 1917 is HDR, so its video had to be converted. The server converts to H.264
+  (`h264_nvenc`), and H.264 is capped at 1080p on this device, so it scaled
+  to 1920×800 and tone-mapped to SDR. Downscaling there is expected, not a
+  fault.
+
+On this setup, video conversion, which currently fails on the server, is
+needed for: every HDR or Dolby Vision file, 4K H.264, H.264 above level 4.2,
+AV1, and files with picture-based subtitles turned on. 4K HEVC in SDR should
+play without conversion. This last point comes from the device's published
+limits; it has not been tried.
