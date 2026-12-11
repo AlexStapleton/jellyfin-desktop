@@ -472,7 +472,10 @@
             const isTranscode = playOptions?.playMethod === 'Transcode';
             const relIndex = index < 0 ? -1 : (isTranscode ? 1 : this.getRelativeIndexByType(streams, index, 'Audio'));
             console.log('[MPV] Mapped audio index:', index, '->', relIndex);
-            window.api.player.setAudioStream(relIndex != null ? relIndex : -1);
+            // -1 turns audio off. A stream that isn't in the file (an external audio
+            // file has no mpv track number) sends null instead, and the player falls
+            // back to mpv's default audio track rather than playing silently.
+            window.api.player.setAudioStream(relIndex != null ? relIndex : null);
         }
 
         onEndedInternal() {
