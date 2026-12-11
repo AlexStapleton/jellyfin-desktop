@@ -103,6 +103,9 @@ class desktopCastPlayer {
         // session (or is switching receivers) and must be released on idle.
         this._sessionActive = false;
         this._playNextAfterEnded = false;
+        // Changes when a session starts or ends, so a delayed endSession()
+        // does not close a session the user picked since.
+        this._sessionGeneration = 0;
 
         this._apiPromise = window.apiPromise.then((api) => {
             const cast = api.cast;
@@ -339,6 +342,7 @@ class desktopCastPlayer {
         }
 
         if (state === 'connecting') {
+            this._sessionGeneration++;
             if (this._sessionActive && deviceId !== this._deviceId) {
                 // Switching receivers: the native side dropped the previous
                 // one without an 'idle'. Report its playback as stopped and
@@ -377,6 +381,7 @@ class desktopCastPlayer {
         if (state === 'idle') {
             const hadSession = this._sessionActive;
             this._sessionActive = false;
+            this._sessionGeneration++;
             this._forgetSession();
             if (this._pending) {
                 this._failPending(error || 'session ended');
@@ -650,8 +655,17 @@ class desktopCastPlayer {
     }
 
     endSession() {
+        // Give the receiver a moment to act on Stop, then close the app, but
+        // only if the session is still the one the user ended: not when it
+        // ended already or the user picked another receiver meanwhile.
+        const generation = this._sessionGeneration;
+        const deviceId = this._deviceId;
         this.stop().then(() => {
             setTimeout(() => {
+                if (this._sessionGeneration !== generation || this._deviceId !== deviceId ||
+                    this._pending || this._state === 'idle') {
+                    return;
+                }
                 this._apiPromise.then((cast) => cast?.endSession(true));
             }, 1000);
         });
