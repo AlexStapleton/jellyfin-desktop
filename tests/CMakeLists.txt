@@ -53,3 +53,22 @@ if(LINUX_DBUS)
   target_compile_definitions(test_mpris PRIVATE ${TEST_COMPILE_DEFS})
   add_test(NAME test_mpris COMMAND test_mpris)
 endif()
+
+# End-to-end smoke test: runs the app under Xvfb against tests/smoke/fake_server.py
+# and checks it connects to a saved server inside the app. Needs xvfb-run and
+# python3; skipped when either is missing.
+if(UNIX AND NOT APPLE)
+  find_program(XVFB_RUN xvfb-run)
+  find_program(SMOKE_PYTHON3 python3)
+  if(XVFB_RUN AND SMOKE_PYTHON3)
+    add_test(NAME smoke_connect
+      COMMAND ${XVFB_RUN} -a -s "-screen 0 1280x800x24"
+              ${CMAKE_CURRENT_SOURCE_DIR}/smoke/connect_smoke.sh $<TARGET_FILE:${MAIN_TARGET}> connect)
+    set_tests_properties(smoke_connect PROPERTIES
+      TIMEOUT 120
+      LABELS smoke
+      ENVIRONMENT "QTWEBENGINE_DISABLE_SANDBOX=1;QTWEBENGINE_CHROMIUM_FLAGS=--disable-gpu;LIBGL_ALWAYS_SOFTWARE=1")
+  else()
+    message(STATUS "xvfb-run or python3 not found; the smoke_connect test is not added")
+  endif()
+endif()
