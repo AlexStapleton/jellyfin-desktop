@@ -134,9 +134,11 @@ RUN find /AppDir/usr/lib /AppDir/usr/bin -type f \( -name '*.so*' -o -executable
         done ; \
     done
 
-# Desktop integration files at AppDir root (required by AppImage spec)
+# Desktop integration files at AppDir root (required by AppImage spec).
+# appimagetool 1.9.1 also requires the desktop file's Icon= at the root.
 RUN cp /AppDir/usr/share/applications/org.jellyfin.JellyfinDesktop.desktop /AppDir/ && \
-    rsvg-convert -w 256 -h 256 '/AppDir/usr/share/icons/hicolor/scalable/apps/org.jellyfin.JellyfinDesktop.svg' -o '/AppDir/.DirIcon'
+    rsvg-convert -w 256 -h 256 '/AppDir/usr/share/icons/hicolor/scalable/apps/org.jellyfin.JellyfinDesktop.svg' -o '/AppDir/org.jellyfin.JellyfinDesktop.png' && \
+    cp /AppDir/org.jellyfin.JellyfinDesktop.png /AppDir/.DirIcon
 
 # Build Wayland positioner fix (LD_PRELOAD library).
 # Prevents xdg_positioner.set_size(0,0) during popup reposition, which is
