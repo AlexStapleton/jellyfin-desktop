@@ -35,6 +35,13 @@
 #include "Names.h"
 #include "utils/Utils.h"
 #include "utils/Log.h"
+#include "Updater.h"
+#include <QApplication>
+#include <QMessageBox>
+#include <QPushButton>
+#include <QSettings>
+#include <QFileInfo>
+#include <QCoreApplication>
 
 
 #define KONVERGO_PRODUCTID_DEFAULT  3
@@ -70,6 +77,36 @@ SystemComponent::SystemComponent(QObject* parent) : ComponentBase(parent), m_pla
   });
 
   m_networkManager = new QNetworkAccessManager(this);
+
+  Updater::Config updaterConfig;
+  updaterConfig.apiUrl = QUrl(QStringLiteral("https://api.github.com/repos/" UPDATE_REPOSITORY "/releases?per_page=10"));
+  updaterConfig.pagePrefix = QStringLiteral("https://github.com/" UPDATE_REPOSITORY "/releases/tag/");
+  updaterConfig.downloadPrefix = QStringLiteral("https://github.com/" UPDATE_REPOSITORY "/releases/download/");
+  updaterConfig.currentVersion = Version::GetVersionString();
+  updaterConfig.downloadDir = Paths::globalCacheDir("updates");
+  updaterConfig.userAgent = getUserAgent();
+  updaterConfig.requestTimeoutMs = NETWORK_REQUEST_TIMEOUT_MS;
+  m_updater = new Updater(m_networkManager, updaterConfig, this);
+  connect(m_updater, &Updater::checked, this, [this](Updater::CheckStatus status, const QString& message) {
+    onUpdateChecked(int(status), message);
+  });
+  connect(m_updater, &Updater::stateChanged, this, [this](const QString& state) {
+    if (state == "downloading" || state == "verifying" || state == "cancelled")
+      setUpdateState(state);
+  });
+  connect(m_updater, &Updater::progress, this, [this](qint64 received, qint64 total) {
+    emit updateDownloadProgress(double(received), double(total));
+  });
+  connect(m_updater, &Updater::failed, this, [this](const QString& message) {
+    qWarning() << "Update download failed:" << message;
+    setUpdateState("failed", message);
+  });
+  connect(m_updater, &Updater::downloaded, this, [this](const QString& path, const QString& sha256) {
+    m_downloadedInstaller = path;
+    m_downloadedSha256 = sha256;
+    setUpdateState("downloaded", "Ready to install.");
+    confirmAndRunInstaller();
+  });
 
 // define OS Type
 #if defined(Q_OS_MAC)
@@ -718,73 +755,231 @@ QString SystemComponent::getNativeShellScript()
 }
 
 /////////////////////////////////////////////////////////////////////////////////////////
-void SystemComponent::checkForUpdates()
+const char* const SystemComponent::InnoAppId = "{a78bea4a-5bd0-4aa3-bdf3-579b4f58a921}";
+
+/////////////////////////////////////////////////////////////////////////////////////////
+static bool updateCheckBuiltIn()
 {
-#ifndef DISABLE_UPDATE_CHECK
-  if (!SettingsComponent::Get().value(SETTINGS_SECTION_MAIN, "checkForUpdates").toBool())
-    return;
-
+#ifdef DISABLE_UPDATE_CHECK
+  return false;
+#else
   // Qt 6 ships a TLS backend on every platform we build for (Schannel on Windows,
-  // SecureTransport on macOS, OpenSSL elsewhere), so the check can be done natively
-  // everywhere. The old in-page fallback could never work: a fetch to github.com from
-  // the web client's origin is blocked by CORS.
-  if (!QSslSocket::supportsSsl())
-  {
-    qWarning() << "Update check skipped: no TLS backend available";
-    return;
-  }
-
-  if (m_updateCheckDone)
-  {
-    // Answer the new page the same way a fresh check would, after it has connected.
-    if (!m_latestReleaseUrl.isEmpty())
-    {
-      const QString url = m_latestReleaseUrl;
-      QTimer::singleShot(0, this, [this, url]() { emit updateInfoEmitted(url); });
-    }
-    return;
-  }
-  if (m_updateCheckRunning)
-    return;
-  m_updateCheckRunning = true;
-
-  // The REST API lists pre-releases too (the fork only publishes pre-releases, which
-  // /releases/latest skips). Newest first; the page decides whether it is newer.
-  QUrl checkUrl(QStringLiteral("https://api.github.com/repos/" UPDATE_REPOSITORY "/releases?per_page=10"));
-  qDebug() << QString("Checking URL for updates: %1").arg(checkUrl.toString());
-  QNetworkRequest req(checkUrl);
-  req.setHeader(QNetworkRequest::UserAgentHeader, getUserAgent());
-  req.setRawHeader("Accept", "application/vnd.github+json");
-
-  QNetworkReply* reply = m_networkManager->get(req);
-  setReplyTimeout(reply, NETWORK_REQUEST_TIMEOUT_MS);
-  connect(reply, &QNetworkReply::finished, this, [this, reply]() { updateInfoHandler(reply); });
+  // SecureTransport on macOS, OpenSSL elsewhere). The old in-page fallback could
+  // never work: a fetch to github.com from the web client's origin is blocked by CORS.
+  return QSslSocket::supportsSsl();
 #endif
 }
 
 /////////////////////////////////////////////////////////////////////////////////////////
-void SystemComponent::updateInfoHandler(QNetworkReply* reply)
+void SystemComponent::checkForUpdates()
 {
-  reply->deleteLater();
-  m_updateCheckRunning = false;
+  if (!updateCheckBuiltIn())
+    return;
+  if (!SettingsComponent::Get().value(SETTINGS_SECTION_MAIN, "checkForUpdates").toBool())
+    return;
 
-  if (reply->error() != QNetworkReply::NoError)
+  if (m_updater->release())
+  {
+    // Answer the new page the same way a fresh check would, after it has connected.
+    if (m_updater->isNewer())
+    {
+      const QString url = m_updater->release()->pageUrl;
+      QTimer::singleShot(0, this, [this, url]() { emit updateInfoEmitted(url); });
+    }
+    return;
+  }
+  m_announceUpdate = true;
+  if (!m_updater->isChecking())
+  {
+    setUpdateState("checking");
+    m_updater->check();
+  }
+}
+
+/////////////////////////////////////////////////////////////////////////////////////////
+void SystemComponent::checkForUpdatesNow()
+{
+  if (!updateCheckBuiltIn())
+  {
+    setUpdateState("unavailable", "This build does not check for updates.");
+    return;
+  }
+  if (m_updater->isDownloading() || m_updateState == "installing")
+    return;
+  if (!m_updater->isChecking())
+  {
+    setUpdateState("checking");
+    m_updater->check();
+  }
+}
+
+/////////////////////////////////////////////////////////////////////////////////////////
+void SystemComponent::onUpdateChecked(int status, const QString& message)
+{
+  if (status == int(Updater::CheckStatus::Failed))
   {
     // Not cached: the next page load tries again.
-    qWarning() << "Update check failed:" << reply->errorString();
+    qWarning() << "Update check failed:" << message;
+    setUpdateState("checkFailed", message);
+    return;
+  }
+  qInfo() << "Update check: newest release is" << m_updater->release()->version;
+  setUpdateState(status == int(Updater::CheckStatus::Available) ? "available" : "upToDate");
+  if (m_announceUpdate && m_updater->isNewer())
+    emit updateInfoEmitted(m_updater->release()->pageUrl);
+  m_announceUpdate = false;
+}
+
+/////////////////////////////////////////////////////////////////////////////////////////
+void SystemComponent::setUpdateState(const QString& state, const QString& message)
+{
+  m_updateState = state;
+  m_updateMessage = message;
+  emit updateStatusChanged(updateStatus());
+}
+
+/////////////////////////////////////////////////////////////////////////////////////////
+QVariantMap SystemComponent::updateStatus()
+{
+  QVariantMap status;
+  status["currentVersion"] = Version::GetVersionString();
+  status["checkAvailable"] = updateCheckBuiltIn();
+  status["state"] = m_updateState;
+  status["message"] = m_updateMessage;
+  status["canInstall"] = canSelfUpdate();
+  const auto& release = m_updater->release();
+  status["latestVersion"] = release ? release->version : QString();
+  status["pageUrl"] = release ? release->pageUrl : QString();
+  status["newer"] = m_updater->isNewer();
+  return status;
+}
+
+/////////////////////////////////////////////////////////////////////////////////////////
+bool SystemComponent::canSelfUpdate(QString* appDirOut, bool* perUserOut) const
+{
+#if defined(Q_OS_WIN) && !defined(DISABLE_UPDATE_CHECK)
+  // Only a copy installed by our installer is upgraded in place: the portable
+  // ZIP and builds run from elsewhere open the release page instead.
+  if (Paths::isPortableMode())
+    return false;
+  const QString appDir = QDir::cleanPath(QCoreApplication::applicationDirPath());
+  if (!QFile::exists(appDir + "/unins000.exe"))
+    return false;
+
+  // Inno records the install in HKCU (installed for the current user) or HKLM
+  // (for all users). The upgrade must run in the same mode, into the same folder.
+  const QString key = QStringLiteral("\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\%1_is1")
+                        .arg(QString::fromLatin1(InnoAppId));
+  for (const bool perUser : {true, false})
+  {
+    QSettings entry(QString::fromLatin1(perUser ? "HKEY_CURRENT_USER" : "HKEY_LOCAL_MACHINE") + key,
+                    QSettings::NativeFormat);
+    const QString location = entry.value("InstallLocation").toString();
+    if (!location.isEmpty() &&
+        QDir::cleanPath(QDir::fromNativeSeparators(location)).compare(appDir, Qt::CaseInsensitive) == 0)
+    {
+      if (appDirOut)
+        *appDirOut = appDir;
+      if (perUserOut)
+        *perUserOut = perUser;
+      return true;
+    }
+  }
+  return false;
+#else
+  Q_UNUSED(appDirOut);
+  Q_UNUSED(perUserOut);
+  return false;
+#endif
+}
+
+/////////////////////////////////////////////////////////////////////////////////////////
+void SystemComponent::installUpdate()
+{
+  if (!m_updater->isNewer() || m_updater->isDownloading() || m_updateState == "installing")
+    return;
+
+  if (!canSelfUpdate())
+  {
+    openExternalUrl(m_updater->release()->pageUrl);
     return;
   }
 
-  m_updateCheckDone = true;
-  const QString url = newestReleaseUrl(reply->readAll(), UPDATE_REPOSITORY);
-  if (url.isEmpty())
+  if (!m_downloadedInstaller.isEmpty() &&
+      QFileInfo(m_downloadedInstaller).fileName() == m_updater->release()->installerName)
   {
-    qWarning() << "Update check: no published release found";
+    confirmAndRunInstaller();
     return;
   }
-  qDebug() << "Update check: newest release is" << url;
-  m_latestReleaseUrl = url;
-  emit updateInfoEmitted(url);
+  m_updater->download();
+}
+
+/////////////////////////////////////////////////////////////////////////////////////////
+void SystemComponent::cancelUpdate()
+{
+  m_updater->cancelDownload();
+}
+
+/////////////////////////////////////////////////////////////////////////////////////////
+void SystemComponent::confirmAndRunInstaller()
+{
+  // The decision to run an installer is asked here, natively, not in the page:
+  // a page from the server can start a download but cannot install.
+  if (m_confirmingUpdate)
+    return;
+  m_confirmingUpdate = true;
+  const QString version = m_updater->release()->version;
+  auto* box = new QMessageBox(QMessageBox::Question, QStringLiteral("Update Jellyfin Desktop"),
+                              QStringLiteral("Jellyfin Desktop %1 has been downloaded and its checksum checked.\n\n"
+                                             "Install it now? Jellyfin Desktop closes, installs the update "
+                                             "and opens again.").arg(version),
+                              QMessageBox::Yes | QMessageBox::No);
+  box->setDefaultButton(QMessageBox::Yes);
+  box->button(QMessageBox::Yes)->setText(QStringLiteral("Install and restart"));
+  box->button(QMessageBox::No)->setText(QStringLiteral("Later"));
+  box->setWindowFlag(Qt::WindowStaysOnTopHint);
+  box->setAttribute(Qt::WA_DeleteOnClose);
+  connect(box, &QMessageBox::finished, this, [this](int result) {
+    m_confirmingUpdate = false;
+    if (result != QMessageBox::Yes)
+    {
+      setUpdateState("downloaded", "Ready to install.");
+      return;
+    }
+
+    QString appDir;
+    bool perUser = true;
+    if (!canSelfUpdate(&appDir, &perUser))
+      return setUpdateState("failed", "This copy of Jellyfin Desktop cannot be updated in place.");
+    // Check the file again right before it runs.
+    if (!Updater::fileHasSha256(m_downloadedInstaller, m_downloadedSha256))
+    {
+      QFile::remove(m_downloadedInstaller);
+      m_downloadedInstaller.clear();
+      return setUpdateState("failed", "The downloaded installer changed since it was checked. Try again.");
+    }
+
+    const QString logPath = Paths::globalCacheDir("updates/install.log");
+    const QString args = Updater::installerArguments(appDir, perUser, logPath);
+    qInfo() << "Starting the update installer:" << m_downloadedInstaller << args;
+#ifdef Q_OS_WIN
+    QProcess process;
+    process.setProgram(m_downloadedInstaller);
+    process.setNativeArguments(args);
+    process.setWorkingDirectory(QFileInfo(m_downloadedInstaller).absolutePath());
+    if (!process.startDetached())
+    {
+      qWarning() << "Could not start the update installer:" << process.errorString();
+      return setUpdateState("failed", "Could not start the installer: " + process.errorString());
+    }
+    setUpdateState("installing");
+    // Quit so the installer can replace the app's files; it starts the app again.
+    QTimer::singleShot(500, qApp, &QCoreApplication::quit);
+#else
+    setUpdateState("failed", "Installing updates is only supported on Windows.");
+#endif
+  });
+  box->open();
 }
 
 /////////////////////////////////////////////////////////////////////////////////////////

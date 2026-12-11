@@ -46,6 +46,12 @@ target_include_directories(test_cast PRIVATE ${TEST_INCLUDE_DIRS})
 target_compile_definitions(test_cast PRIVATE ${TEST_COMPILE_DEFS})
 add_test(NAME test_cast COMMAND test_cast)
 
+add_executable(test_updater test_updater.cpp)
+target_link_libraries(test_updater jmp_core Qt6::Test)
+target_include_directories(test_updater PRIVATE ${TEST_INCLUDE_DIRS})
+target_compile_definitions(test_updater PRIVATE ${TEST_COMPILE_DEFS} SOURCE_DIR="${CMAKE_SOURCE_DIR}")
+add_test(NAME test_updater COMMAND test_updater)
+
 if(LINUX_DBUS)
   add_executable(test_mpris test_mpris.cpp)
   target_link_libraries(test_mpris jmp_core Qt6::Test)

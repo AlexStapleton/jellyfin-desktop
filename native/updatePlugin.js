@@ -48,18 +48,30 @@ class updatePlugin {
                 const cmp = compareVersions(version, currentVersion);
                 if (!(cmp > 0)) return;
 
+                // An installed Windows build updates itself; elsewhere the
+                // release page opens.
+                const status = await new Promise(resolve => api.system.updateStatus(resolve));
+                const canInstall = !!status?.canInstall;
+
                 try {
                     // wait 3 seconds before showing the dialog to prevent race conditions
                     await new Promise(resolve => setTimeout(resolve, 3000));
 
                     await confirm({
                         title: "Update Available",
-                        text: `Jellyfin Desktop version ${version} is available.`,
-                        cancelText: "Ignore",
-                        confirmText: "Download"
+                        text: `Jellyfin Desktop ${version} is available. You have ${currentVersion}.` +
+                            (canInstall
+                                ? " Update now downloads it and asks before installing."
+                                : ""),
+                        cancelText: "Later",
+                        confirmText: canInstall ? "Update now" : "Download"
                     });
 
-                    api.system.openExternalUrl(url);
+                    if (canInstall) {
+                        api.system.installUpdate();
+                    } else {
+                        api.system.openExternalUrl(url);
+                    }
                 } catch (e) {
                     // User cancelled update
                 }

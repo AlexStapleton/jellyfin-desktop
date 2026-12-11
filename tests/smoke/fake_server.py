@@ -37,6 +37,42 @@ if (location.hash === "#reset" && !sessionStorage.getItem("smoke-reset")) {
     window.api.window.showServerSelection();
   });
 }
+if (location.hash === "#updates") {
+  // Opens Client Settings and reports its Updates section; clicks Check for
+  // updates when the build has the update check.
+  const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+  window.initCompleted.then(async () => {
+    window.NativeShell.openClientSettings();
+    const find = () => [...document.querySelectorAll("fieldset")]
+      .find((f) => f.querySelector("h2")?.textContent === "Updates");
+    let section = null;
+    for (let i = 0; i < 100 && !(section = find()); i++) await sleep(100);
+    if (!section) {
+      console.log("SMOKE-UPDATES-MISSING");
+      return;
+    }
+    const lines = section.querySelectorAll(":scope > div");
+    await sleep(500);
+    console.log("SMOKE-UPDATES-VERSION " + lines[0].textContent);
+    console.log("SMOKE-UPDATES-INITIAL " + lines[1].textContent);
+    const check = [...section.querySelectorAll("button")].find((b) => b.textContent === "Check for updates");
+    if (!check || check.hidden) {
+      console.log("SMOKE-UPDATES-NO-CHECK");
+      return;
+    }
+    check.click();
+    for (let i = 0; i < 300; i++) {
+      await sleep(100);
+      const text = lines[1].textContent;
+      if (text && !text.startsWith("Checking")) break;
+    }
+    const buttons = [...section.querySelectorAll("button")].filter((b) => !b.hidden).map((b) => b.textContent);
+    console.log("SMOKE-UPDATES-CHECKED " + lines[1].textContent + " | buttons: " + buttons.join(", "));
+    if (location.search === "?press-install") {
+      [...section.querySelectorAll("button")].find((b) => !b.hidden && b.textContent === "Open release page")?.click();
+    }
+  });
+}
 </script>
 </body>
 </html>

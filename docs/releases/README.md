@@ -25,7 +25,25 @@ The fork's releases up to `v2.1.0-pre2-fork.5` used upstream's `VERSION` (`2.1.0
 
 The installer keeps upstream's Inno Setup `AppId`, so a fork installer upgrades an existing install, including an upstream one, and upstream installers replace the fork. A separate `AppId` would stop upgrades of existing installs.
 
-Builds made with `-DCHECK_FOR_UPDATES=ON` (the Windows and macOS workflows) check this fork's releases, not upstream's: at startup the app asks the GitHub API for the newest releases of `UPDATE_REPOSITORY` (a CMake cache variable, default `AlexStapleton/jellyfin-desktop`), pre-releases included, and takes the newest one that is not a draft. `native/updatePlugin.js` compares that tag with the app's version and offers the download only when the release is newer. Its parser accepts suffixes with more than one `-`, such as `2.1.0-pre2-fork.3`; numbers in the suffix compare numerically (`-fork.10` is newer than `-fork.9`), and a plain version is newer than the same numbers with any suffix. The **Check For Updates** setting (`checkForUpdates`) turns it off.
+### Update check and self-update
+
+Builds made with `-DCHECK_FOR_UPDATES=ON` (the Windows and macOS workflows) check this fork's releases, not upstream's. The app asks the GitHub API for the newest releases of `UPDATE_REPOSITORY` (a CMake cache variable, default `AlexStapleton/jellyfin-desktop`), pre-releases included, and takes the newest one that is not a draft. A release is offered only when it is newer than the app. Versions compare as in `native/updatePlugin.js` and `Updater::compareVersions`: numbers numerically, a suffix such as `-rc.1` or `-pre2-fork.3` below the plain version, and numbers inside a suffix numerically (`-fork.10` is newer than `-fork.9`).
+
+Where the user sees it:
+
+- **At startup**, if a newer release exists, a pop-up offers it. The **Check For Updates** setting (`checkForUpdates`) turns this off. The app asks GitHub once per run.
+- **Client Settings → Updates** (at the bottom) shows the version, **Check for updates** (always available in these builds, also with the setting off), and the newest release's state.
+
+What **Update now** / **Download and install** does (`src/system/Updater.cpp`, `SystemComponent::installUpdate`):
+
+1. Only an installed Windows copy updates itself: not portable, with `unins000.exe` next to the app, and with an Inno uninstall entry (`HKCU` for a per-user install, `HKLM` for all users) whose `InstallLocation` is the app's folder. Everywhere else (portable ZIP, macOS, Linux) the button opens the release page.
+2. The app downloads the release's `SHA256SUMS.txt` and `JellyfinDesktop-<version>-x64.exe`, both from the release's own download folder on GitHub (asset URLs anywhere else are ignored), into the cache folder's `updates/`. The installer must match the hash listed for it, or it is deleted. A download that receives nothing for 60 s fails.
+3. A native dialog (not the web page) asks **Install and restart** or **Later**. The page can start a check or a download of the newest release, but cannot install anything or name a URL.
+4. The file is hashed again, the installer starts with `/SILENT /SUPPRESSMSGBOXES /NORESTART /CLOSEAPPLICATIONS`, `/CURRENTUSER` or `/ALLUSERS` (the mode of the existing install), `/DIR="<app folder>"`, `/RELAUNCH=1` and `/LOG="<cache>\updates\install.log"`, and the app quits. An all-users install asks for administrator rights (UAC). The installer's `[Run]` entry for `/RELAUNCH=1` starts the app again, as the original user.
+
+The checksum guards against a broken or swapped download, not against a compromised GitHub account or release: the files are not code-signed. In silent mode the installer's questions take their default: the Visual C++ runtime question answers No (the bundled DLLs are used), and a silent uninstall keeps user data.
+
+Only builds that contain the updater (after 2.2.1) can update themselves; 2.2.1 and older show the pop-up and open the release page. The Windows CI build checks the silent upgrade: it installs the installer per user, runs it again with the updater's arguments, and checks that it upgrades in place and starts the app again.
 
 ## Updating libmpv
 

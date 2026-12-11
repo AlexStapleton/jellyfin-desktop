@@ -125,7 +125,7 @@
       {
         "value": "checkForUpdates",
         "display_name": "Check For Updates",
-        "help": "Allows user to disable update check plugin script.",
+        "help": "Check for a newer version of Jellyfin Desktop when the app starts. You can always check from Updates at the bottom of these settings.",
         "default": true
       },
       {

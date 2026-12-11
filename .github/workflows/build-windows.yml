@@ -308,6 +308,43 @@ jobs:
         } finally {
           $archive.Dispose()
         }
+    - name: Check the silent upgrade run by the app's updater
+      shell: pwsh
+      run: |
+        # Install the new installer per user into a folder with a space, then
+        # run it again with the arguments the app's updater uses
+        # (Updater::installerArguments, asserted in tests/test_updater.cpp):
+        # it must upgrade in place and start the app again (/RELAUNCH=1).
+        $installers = @(Get-ChildItem -Path build -Filter 'JellyfinDesktop-*-x64.exe' -File)
+        if ($installers.Count -ne 1) { throw "Expected one installer, found $($installers.Count)." }
+        $setup = $installers[0].FullName
+        $dir = Join-Path $env:RUNNER_TEMP 'Jellyfin Desktop upgrade test'
+        $log = Join-Path $env:RUNNER_TEMP 'upgrade-install.log'
+        $app = Join-Path $dir 'Jellyfin Desktop.exe'
+
+        $p = Start-Process -FilePath $setup -Wait -PassThru -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CURRENTUSER /DIR=`"$dir`""
+        if ($p.ExitCode -ne 0) { throw "First install failed with exit code $($p.ExitCode)." }
+        if (-not (Test-Path (Join-Path $dir 'unins000.exe'))) { throw 'unins000.exe missing after install.' }
+        # The updater finds the install through this entry (SystemComponent::canSelfUpdate).
+        $key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\{a78bea4a-5bd0-4aa3-bdf3-579b4f58a921}_is1'
+        $location = (Get-ItemProperty -Path $key).InstallLocation
+        if ($location.TrimEnd('\') -ne $dir) { throw "InstallLocation is '$location', expected '$dir'." }
+        Get-Process -Name 'Jellyfin Desktop' -ErrorAction SilentlyContinue | Stop-Process -Force
+
+        $p = Start-Process -FilePath $setup -Wait -PassThru -ArgumentList "/SILENT /SUPPRESSMSGBOXES /NORESTART /CLOSEAPPLICATIONS /CURRENTUSER /DIR=`"$dir`" /RELAUNCH=1 /LOG=`"$log`""
+        if ($p.ExitCode -ne 0) { Get-Content $log -Tail 40; throw "Upgrade failed with exit code $($p.ExitCode)." }
+        $started = $null
+        for ($i = 0; $i -lt 60 -and -not $started; $i++) {
+          Start-Sleep -Milliseconds 500
+          $started = Get-Process -Name 'Jellyfin Desktop' -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $app }
+        }
+        if (-not $started) { Get-Content $log -Tail 40; throw 'The upgrade did not start the app again.' }
+        Write-Host "Upgrade in place and relaunch OK: $app"
+        $started | Stop-Process -Force
+        Start-Sleep -Seconds 2
+
+        $p = Start-Process -FilePath (Join-Path $dir 'unins000.exe') -Wait -PassThru -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART'
+        if ($p.ExitCode -ne 0) { throw "Uninstall failed with exit code $($p.ExitCode)." }
     - name: Archive installer
       uses: actions/upload-artifact@v7
       with:

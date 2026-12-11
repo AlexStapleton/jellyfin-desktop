@@ -11,6 +11,8 @@
 #include "Paths.h"
 #include "Names.h"
 
+class Updater;
+
 // System modifiers
 #define SYSTEM_MODIFIER_OPENELEC "OpenELEC"
 
@@ -66,7 +68,27 @@ public:
 
   Q_INVOKABLE QString getNativeShellScript();
 
+  // Startup check: honours the Check For Updates setting and asks GitHub once
+  // per run; announces a newer release with updateInfoEmitted().
   Q_INVOKABLE void checkForUpdates();
+
+  // The settings page's Updates section. checkForUpdatesNow() asks GitHub
+  // again (also when the startup check is turned off). installUpdate()
+  // downloads and verifies the newest release's installer and, once the user
+  // agrees in a native dialog, runs it; where the app cannot update itself
+  // (portable, Linux, macOS) it opens the release page instead. The page can
+  // only act on the newest release; it never passes a URL.
+  Q_INVOKABLE void checkForUpdatesNow();
+  Q_INVOKABLE QVariantMap updateStatus();
+  Q_INVOKABLE void installUpdate();
+  Q_INVOKABLE void cancelUpdate();
+  Q_SIGNAL void updateStatusChanged(QVariantMap status);
+  Q_SIGNAL void updateDownloadProgress(double received, double total);
+
+  // Inno Setup AppId of the Windows installer (MyAppGUID in
+  // bundle/win/JellyfinDesktop.iss.in): its uninstall entry tells where and
+  // for whom the app is installed.
+  static const char* const InnoAppId;
 
   // called by the web-client when everything is properly inited
   Q_INVOKABLE void hello(const QString& version);
@@ -113,7 +135,7 @@ public:
   QSslConfiguration getSSLConfiguration();
 
 private Q_SLOTS:
-  void updateInfoHandler(QNetworkReply* reply);
+  void onUpdateChecked(int status, const QString& message);
 
 signals:
   void hostMessage(const QString& message);
@@ -134,11 +156,19 @@ private:
   void setReplyTimeout(QNetworkReply* reply, int ms);
 
   QNetworkAccessManager* m_networkManager;
-  // One update check per run: the page asks on every load, and the GitHub API allows
-  // 60 unauthenticated requests an hour. Later pages get the cached answer.
-  bool m_updateCheckRunning = false;
-  bool m_updateCheckDone = false;
-  QString m_latestReleaseUrl;
+  // Update check and self-update. The startup check runs once per run: the
+  // page asks on every load, and the GitHub API allows 60 unauthenticated
+  // requests an hour. Later pages get the cached answer.
+  Updater* m_updater = nullptr;
+  bool m_announceUpdate = false;
+  bool m_confirmingUpdate = false;
+  QString m_updateState = QStringLiteral("idle");
+  QString m_updateMessage;
+  QString m_downloadedInstaller;
+  QString m_downloadedSha256;
+  void setUpdateState(const QString& state, const QString& message = QString());
+  bool canSelfUpdate(QString* appDir = nullptr, bool* perUser = nullptr) const;
+  void confirmAndRunInstaller();
   PlatformType m_platformType;
   PlatformArch m_platformArch;
   bool m_doLogMessages;

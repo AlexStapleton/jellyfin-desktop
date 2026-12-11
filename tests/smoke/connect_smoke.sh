@@ -16,7 +16,7 @@
 
 set -euo pipefail
 
-ALL_SCENARIOS=(connect sso reset)
+ALL_SCENARIOS=(connect sso reset updates)
 
 APP="${1:?usage: connect_smoke.sh <path-to-jellyfin-desktop> [scenario...]}"
 shift
@@ -292,6 +292,33 @@ scenario_reset() {
     log "FAIL: the saved server was not cleared"
     return 1
   fi
+  check_no_external_open
+  stop_app
+}
+
+# Client Settings has an Updates section with the app's version. Where the
+# build checks for updates, Check for updates asks GitHub; its answer is
+# logged, not judged (the network may be unavailable).
+scenario_updates() {
+  local version
+  version="$(tr -d '[:space:]' < "$HERE/../../VERSION")"
+  new_config updates "${SERVER_URL}#updates"
+  : > "$BROWSER_LOG"
+  start_app "$WORK/updates/app.log" --log-level debug
+  wait_for_log "SMOKE-UPDATES-VERSION Version $version"
+  if grep -q "SMOKE-UPDATES-MISSING" "$APP_LOG"; then
+    log "FAIL: Client Settings has no Updates section"
+    return 1
+  fi
+  local deadline=$((SECONDS + TIMEOUT))
+  until grep -qE "SMOKE-UPDATES-(CHECKED|NO-CHECK)" "$APP_LOG"; do
+    if ((SECONDS >= deadline)); then
+      log "FAIL: the Updates section did not finish"
+      return 1
+    fi
+    sleep 0.5
+  done
+  grep -oE "SMOKE-UPDATES-(VERSION|INITIAL|CHECKED|NO-CHECK).*" "$APP_LOG" | sort -u | while read -r line; do log "$line"; done
   check_no_external_open
   stop_app
 }

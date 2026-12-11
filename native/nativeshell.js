@@ -567,6 +567,8 @@ async function showSettingsModal() {
     jmpInfo.settingsDescriptionsUpdate.push(onSectionUpdate);
     jmpInfo.settingsUpdate.push(onSectionUpdate);
 
+    modalContents.appendChild(createUpdatesSection(() => document.body.contains(modalContainer)));
+
     if (jmpInfo.settings.main.userWebClient) {
         const group = document.createElement("fieldset");
         group.className = "editItemMetadataForm editMetadataForm dialog-content-centered";
@@ -611,6 +613,120 @@ async function showSettingsModal() {
         modalContainer.remove();
     });
     closeContainer.appendChild(close);
+}
+
+// The Updates section of Client Settings: this build's version, a check for a
+// newer release and, where the app can update itself (an installed Windows
+// build), download and install. The native side does the work and asks before
+// installing; this only shows its state. isOpen() tells when the dialog is gone.
+function createUpdatesSection(isOpen) {
+    const system = window.api.system;
+    const group = document.createElement("fieldset");
+    group.className = "editItemMetadataForm editMetadataForm dialog-content-centered";
+    group.style.border = 0;
+    group.style.outline = 0;
+
+    const legend = document.createElement("legend");
+    const legendHeader = document.createElement("h2");
+    legendHeader.textContent = "Updates";
+    legend.appendChild(legendHeader);
+    group.appendChild(legend);
+
+    const versionLine = document.createElement("div");
+    versionLine.className = "fieldDescription";
+    versionLine.style.marginBottom = "0.6em";
+    versionLine.textContent = "Version " + jmpInfo.version;
+    group.appendChild(versionLine);
+
+    const statusLine = document.createElement("div");
+    statusLine.style.marginBottom = "1em";
+    group.appendChild(statusLine);
+
+    const buttons = document.createElement("div");
+    buttons.style.display = "flex";
+    buttons.style.flexWrap = "wrap";
+    buttons.style.gap = "0.6em";
+    group.appendChild(buttons);
+
+    const makeButton = (text, onClick) => {
+        const button = document.createElement("button");
+        button.className = "raised button-cancel emby-button";
+        button.style.margin = "0";
+        button.textContent = text;
+        button.addEventListener("click", onClick);
+        buttons.appendChild(button);
+        return button;
+    };
+    const checkButton = makeButton("Check for updates", () => system.checkForUpdatesNow());
+    const installButton = makeButton("Download and install", () => system.installUpdate());
+    const cancelButton = makeButton("Cancel", () => system.cancelUpdate());
+
+    let status = null;
+    let progressText = "";
+    const megabytes = (bytes) => (bytes / 1048576).toFixed(0);
+
+    const render = () => {
+        if (!status) return;
+        versionLine.textContent = "Version " + status.currentVersion;
+        const state = status.state;
+        const latest = status.latestVersion;
+        const busy = ["checking", "downloading", "verifying", "installing"].includes(state);
+        let text;
+        switch (state) {
+            case "checking": text = "Checking for updates…"; break;
+            case "available":
+                text = `Version ${latest} is available.` +
+                    (status.canInstall ? "" : " Download it from the release page.");
+                break;
+            case "upToDate": text = "You have the newest version."; break;
+            case "checkFailed": text = "Could not check for updates: " + status.message; break;
+            case "downloading": text = `Downloading version ${latest}…` + progressText; break;
+            case "verifying": text = "Checking the download…"; break;
+            case "downloaded": text = `Version ${latest} is downloaded and ready to install.`; break;
+            case "installing": text = "Installing. Jellyfin Desktop closes and opens again when the update is done."; break;
+            case "failed": text = "The update failed: " + status.message; break;
+            case "cancelled": text = "Download cancelled."; break;
+            case "unavailable": text = status.message || "This build does not check for updates."; break;
+            default:
+                text = status.newer ? `Version ${latest} is available.` : "Not checked yet.";
+                break;
+        }
+        statusLine.textContent = text;
+
+        checkButton.hidden = !status.checkAvailable || busy;
+        installButton.hidden = !status.newer || busy;
+        installButton.textContent = !status.canInstall
+            ? "Open release page"
+            : (state === "downloaded" ? "Install update" : "Download and install");
+        cancelButton.hidden = state !== "downloading";
+    };
+
+    const onStatus = (newStatus) => {
+        if (!isOpen()) {
+            system.updateStatusChanged.disconnect(onStatus);
+            system.updateDownloadProgress.disconnect(onProgress);
+            return;
+        }
+        if (newStatus.state !== "downloading") progressText = "";
+        status = newStatus;
+        render();
+    };
+    const onProgress = (received, total) => {
+        if (!isOpen()) return;
+        progressText = total > 0
+            ? ` ${megabytes(received)} of ${megabytes(total)} MB`
+            : ` ${megabytes(received)} MB`;
+        render();
+    };
+    system.updateStatusChanged.connect(onStatus);
+    system.updateDownloadProgress.connect(onProgress);
+    system.updateStatus((initial) => {
+        if (!status) {
+            status = initial;
+            render();
+        }
+    });
+    return group;
 }
 
 let lastFullscreenState = window.jmpInfo.settings.main.fullscreen;

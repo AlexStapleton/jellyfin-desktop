@@ -109,6 +109,10 @@ Name: "{autodesktop}\Jellyfin Desktop"; Filename: "{app}\{#MyAppExeName}"; Comme
 Filename: "{tmp}\vc_redist.x64.exe"; Parameters: "/install /passive /norestart"; StatusMsg: "Installing Visual C++ Redistributable..."; Flags: waituntilterminated; Check: ShouldInstallVCRedist
 ; Launch app after install
 Filename: "{app}\{#MyAppExeName}"; Description: "Launch Jellyfin Desktop"; Flags: nowait postinstall skipifsilent
+; The app's own updater runs the installer with /SILENT /RELAUNCH=1 and quits:
+; start it again when the update is done. runasoriginaluser keeps it from
+; running elevated after an all-users install.
+Filename: "{app}\{#MyAppExeName}"; Flags: nowait runasoriginaluser; Check: ShouldRelaunch
 
 [Code]
 var
@@ -178,6 +182,12 @@ begin
   Result := InstallVCRedist;
 end;
 
+// True when the app's updater started this installer (see Updater::installerArguments).
+function ShouldRelaunch: Boolean;
+begin
+  Result := WizardSilent and (ExpandConstant('{param:RELAUNCH|0}') = '1');
+end;
+
 function InitializeSetup(): Boolean;
 begin
   Result := True;
@@ -200,12 +210,14 @@ begin
   // Check if running as admin
   if IsAdmin then
   begin
-    // Offer to install VCRedist system-wide
-    if MsgBox('Visual C++ Redistributable is not installed or is older than this app needs.' + #13#10 + #13#10 +
+    // Offer to install VCRedist system-wide. In a silent upgrade started by
+    // the app's updater (/SUPPRESSMSGBOXES) the answer is No: the bundled
+    // runtime libraries are used and nothing system-wide changes unasked.
+    if SuppressibleMsgBox('Visual C++ Redistributable is not installed or is older than this app needs.' + #13#10 + #13#10 +
               'Would you like to install it system-wide?' + #13#10 +
               '(Recommended - receives security updates via Windows Update)' + #13#10 + #13#10 +
               'If you choose No, bundled runtime libraries will be used instead.',
-              mbConfirmation, MB_YESNO) = IDYES then
+              mbConfirmation, MB_YESNO, IDNO) = IDYES then
     begin
       InstallVCRedist := True;
       Log('Will install VCRedist system-wide');
@@ -238,8 +250,9 @@ begin
     CacheDir := ExpandConstant('{localappdata}\cache\Jellyfin Desktop');
 
     if DirExists(DataDir) or DirExists(CacheDir) then
-      RemoveUserData := MsgBox('Do you want to remove your Jellyfin Desktop user data?',
-                               mbConfirmation, MB_YESNO) = IDYES;
+      // Suppressible, so a silent uninstall (/SUPPRESSMSGBOXES) keeps the data.
+      RemoveUserData := SuppressibleMsgBox('Do you want to remove your Jellyfin Desktop user data?',
+                                           mbConfirmation, MB_YESNO, IDNO) = IDYES;
   end
   else if CurUninstallStep = usPostUninstall then
   begin
