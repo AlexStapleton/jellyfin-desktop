@@ -140,6 +140,8 @@ Cast test gaps:
 
 ## Fix status (2026-12-11)
 
+Items first left for later (S7, B20, P3, P4, P7, O4, O5 and the rest of R1 and R8) were done in a second round the same day, at the owner's request. O1 turned out to be already fixed; see its row.
+
 The owner chose to fix all four groups (security, everyday bugs, Chromecast, build/CI/release) and to implement the Windows taskbar integration rather than hide the setting. Each group was built, tested and committed separately on `claude/sleepy-bardeen-yxb1o7`.
 
 **How the fixes were checked:**
@@ -162,7 +164,7 @@ Status values:
 | S4 | Fixed | 81bfe04 | A link click to a different origin is opened in the browser instead of in the app window. Redirects and script navigation are still allowed: Jellyfin's own login flows need them. |
 | S5 | Fixed | 81bfe04 | The User-Agent is length-quoted (`%N%`), so commas can't add options. |
 | S6 | Fixed | 81bfe04 | `networkAddresses` and `debugInformation` are no longer page-callable. |
-| S7 | Left | 6be32f8 | Comment only. AppImages run on systems where unprivileged user namespaces are often off, and the sandbox then can't start. This needs testing on a range of distributions before changing. |
+| S7 | Fixed | 65dce48 | The sandbox works with the bundled loader: tested on the CI AppImage, the renderer ran in its own user and PID namespaces with seccomp. `AppRun` turns it on when a probe for user, PID and network namespaces succeeds, and turns it off with a message when running as root or when the host blocks them (Ubuntu 24.04's AppArmor rule, some hardened kernels). Not tested on a real distribution that blocks them. |
 
 ### Everyday bugs
 
@@ -187,7 +189,7 @@ Status values:
 | B17 | Fixed | 5d1112f | Optional chaining. |
 | B18 | Fixed | 5d1112f | Cancelling a fade settles its promise, and a token stops superseded fades. |
 | B19 | Fixed | 5d1112f | The wakeup callback is set before log messages are requested. |
-| B20 | Left | — | It is in the `external/mpvqt` submodule (upstream code). Fixing it means carrying a patch on the submodule. The leak is small (one node per command). |
+| B20 | Fixed | 03cc4f1 | The static MpvQt build compiles a copy of `mpvcontroller.cpp` with the four missing `freeNode` calls; the submodule is untouched, and configuring fails if an MpvQt update changes those lines. LeakSanitizer: 1000 rounds of the four calls leaked 197 038 bytes before, nothing after. Upstream MpvQt (1.2.1 and master) still has the leak. |
 | B21 | Fixed | 5d1112f | One key name, read and written. |
 | B22 | Fixed | 81bfe04 | The broken link is replaced with text. |
 | B23 | Fixed | 3eb1954 | Shadowed duplicates removed (the entry that was actually in effect is kept, so behaviour is unchanged). |
@@ -212,14 +214,14 @@ Status values:
 
 | ID | Status | Commit | Change |
 |---|---|---|---|
-| R1 | Partly | f9e87ba | libmpv archives are pinned by SHA-256, `install-qt-action` is pinned to a commit, `vc_redist` is checked for a valid Microsoft Authenticode signature, and `curl -f` is used. Left: Inno Setup comes from Chocolatey unpinned. Pinning needs a checksum for a specific installer version and was left for a later change. |
+| R1 | Fixed | f9e87ba, f8eaa05 | libmpv archives are pinned by SHA-256, `install-qt-action` is pinned to a commit, `vc_redist` is checked for a valid Microsoft Authenticode signature, and `curl -f` is used. Inno Setup 6.7.1 is downloaded from its GitHub releases, checked by SHA-256 and installed into the runner's temp folder, and CMake is given that `ISCC.exe`. |
 | R2 | Fixed (unverified) | 0aa4434 | lcov ignores the "inconsistent" error. It is confirmed only once the `test` workflow passes on GitHub. |
 | R3 | Fixed | f5e6374, 9e87a33 | `VERSION_SUFFIX` (e.g. `-fork.3`) reaches the app version, the installer's AppVersion and the file names. The release workflow derives it from the tag. The AppId stays upstream's on purpose: changing it would stop upgrades of existing installs. |
 | R4 | Fixed | 9e87a33 | The release fails if the tag exists, checked before the build and again before publishing. |
 | R5 | Fixed (unverified) | f5e6374 | The installer compares the registry VC runtime version with the bundled `vcruntime140.dll`. It relies on Inno's `GetVersionComponents`, so it is checked by the Windows CI build only. |
 | R6 | Fixed | 0aa4434 | The PR number must be a plain number, and that PR's head commit must be the commit that was tested; otherwise nothing is posted. Backticks are stripped and the text is capped at 8000 bytes. |
 | R7 | Fixed | 8d0a4f6 | The update check reads this fork's releases (`UPDATE_REPOSITORY`), including pre-releases. It skips drafts and links to other repositories. |
-| R8 | Partly | 6be32f8 | `debian/rules` builds with static MpvQt. `build-linux` publishes only from upstream. EOL distributions were dropped. Left: `debian/changelog` still names upstream versions. The Debian build has not been run here. |
+| R8 | Fixed | 6be32f8, b8dda30 | `debian/rules` builds with static MpvQt; `build-linux` publishes only from upstream. `debian/changelog` has a `2.1.0~pre2+fork3-1` entry. Building it showed MpvQt 1.2.1 needs Qt 6.7, so `debian/control` requires it and `build-linux` targets Ubuntu 26.04 and Debian 13 only. Built in a trixie container and installed in a fresh one with all libraries resolved. |
 | R9 | Fixed | f5e6374 | The no-op `-flto` was removed. |
 | R10 | Fixed | f5e6374 | The bundle step finds the VC runtime in `dev/windows/deps`. Every 7-Zip call in `setup.bat` uses the quoted path. |
 | R11 | Fixed | 6be32f8 | The loop uses `if/then`, so `find` order no longer fails the step. |
@@ -232,19 +234,19 @@ Status values:
 |---|---|---|---|
 | P1 | Fixed | 8957ad9 | Until a `_UP` event is seen, each LIRC event is a single key press, not a held key. |
 | P2 | Fixed | 8957ad9 | The port is cleared after a failed open, so the next scan retries. |
-| P3 | Left | — | Deciding which actions may auto-repeat needs a per-action list (seek should repeat, toggles shouldn't). That is a behaviour change worth its own review. |
-| P4 | Left | — | Needs MPRIS and macOS testing on those platforms, which wasn't possible here. |
+| P3 | Fixed | 4cdae61 | Only stepping actions repeat while held: arrows, seek and step, volume, audio and subtitle delay. Toggles and anything not on the list fire once per press. 30 test rows. |
+| P4 | Fixed | e7ee976 | MPRIS ties artwork to the item the player loaded and drops it when the next item loads or has none; the length resets per item. macOS starts each item's now-playing info empty. New `test_mpris`; with the fix disabled 3 of its checks fail. macOS is checked by the CI build only. |
 | P5 | Fixed | 3eb1954 | The mode is restored on quit. *Not fixed*: a crash still leaves the mode changed. |
 | P6 | Fixed | 8957ad9 | Errors are read from the `QDBusMessage` type. |
-| P7 | Left | — | Low impact, and it needs an MPRIS client to test against. |
+| P7 | Fixed | 344e383 | Rate 0 from a client pauses; rates from the page are clamped to MinimumRate..MaximumRate and 0 is ignored; Position is no longer sent in PropertiesChanged. |
 
 ### Performance
 
 | ID | Status | Commit | Change |
 |---|---|---|---|
-| O1 | Partly | 3eb1954 | The `state` section (window geometry) is no longer sent to the page. The file is still written on each change. |
+| O1 | Fixed | 3eb1954 | *Correction:* the settings file was never written on each change. A 30 s debounce timer (from upstream) already batches window-state writes. The real cost was sending each change to the page, which stopped in 3eb1954. |
 | O2 | Fixed | 3eb1954 | The log rotates at 50 MB during a session. |
 | O3 | Fixed | 3eb1954 | No re-scan when no mode was switched. |
-| O4 | Left | — | The page's progress bar and the Cast relay depend on the update rate. Changing it needs playback testing. |
-| O5 | Left | — | Harmless (the same options applied twice). Left to keep the player change set small. |
+| O4 | Fixed | 3fecc06 | Position updates every 250 ms of playback (the rate browsers fire `timeupdate`), seeks still at once. Buffered ranges are rounded to whole seconds and sent only when they change. Not checked in real playback here. |
+| O5 | Fixed | 3fecc06 | `setVideoConfiguration` no longer applies the custom options itself; its callers apply them once, last. |
 | O6 | Fixed | 3eb1954 | The setting is read only for key and wheel events. |

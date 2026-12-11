@@ -33,3 +33,15 @@ The Windows build downloads two libmpv archives from SourceForge and refuses the
 3. Put the hashes in `MPV_SHA256_X86_64_V3` and `MPV_SHA256_X86_64` in both files, and update the "Recorded" note in build-windows.yml.
 
 A checksum failure in CI on an unchanged `MPV_VERSION` means the download changed; do not update the hash without finding out why.
+
+## Updating Inno Setup
+
+The Windows build installs a pinned Inno Setup instead of the runner's copy. To move to a new version:
+
+1. Find the release on [Inno Setup's GitHub releases](https://github.com/jrsoftware/issrc/releases). The tag looks like `is-6_7_1`, and the installer is `innosetup-6.7.1.exe`.
+2. Download the installer and run `sha256sum` on it (PowerShell: `Get-FileHash`).
+3. Set `INNO_VERSION`, `INNO_TAG` and `INNO_SHA256` in the **Install Inno Setup** step of [build-windows.yml](../../.github/workflows/build-windows.yml).
+
+## Debian and Ubuntu packages
+
+The bundled MpvQt needs Qt 6.7 or newer, so the `.deb` builds only on Ubuntu 26.04 (resolute) and Debian 13 (trixie) and later. Older releases stop at `dpkg-checkbuilddeps` with `qt6-base-dev (>= 6.7)` unmet. For a new fork release, add an entry at the top of [debian/changelog](../../debian/changelog), for example `2.1.0~pre2+fork4-1`. The `~` keeps it below the final `2.1.0`.
