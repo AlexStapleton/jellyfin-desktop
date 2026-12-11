@@ -211,3 +211,17 @@ CUDA tone mapping filter), not that the file is bad. The reason is in that
 job's log under `/var/log/jellyfin/` (`FFmpeg.Transcode-*.log` at 11:40:49).
 If GPU transcoding is broken, every file that needs path 3 will fail to cast
 this way, while playing fine in Desktop, which plays the file directly.
+
+**Loft TV is a Chromecast Ultra** (model NC2-6A5-D, per the model table in
+Wikipedia's Chromecast article). Google lists it as playing H.264 up to level
+4.2 at 1080p/60, HEVC Main and Main10 up to level 5.1 at 4K/60, VP9 profiles
+0 and 2 up to 4K, and HDR10 and Dolby Vision; no AV1
+([Supported Media](https://developers.google.com/cast/docs/media)). The
+receiver asks the device about each resolution and about HDR
+(`getMaxResolutionSupported`, `hasHdrSupport` in `codecSupportHelper.ts`). The
+device answers for itself **and the screen it is plugged into**. For 1917 the
+server scaled to 1920×800 and tone-mapped HDR to SDR, so the Ultra reported
+at most 1080p and no HDR. That happens when the TV, or the HDMI port or cable,
+offers only 1080p SDR. On this setup, then, every 4K or HDR file needs the
+video conversion that currently fails on the server, as do AV1 files, H.264
+above level 4.2, and files with picture-based subtitles turned on.
