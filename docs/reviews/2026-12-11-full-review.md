@@ -137,3 +137,114 @@ Cast test gaps:
 - Windows 23.976 vs 24 Hz matching, and display lookup under high DPI.
 - The released ZIP matches `SHA256SUMS.txt`.
 - Cast logs never contain tokens, payloads or receiver IPs.
+
+## Fix status (2026-12-11)
+
+The owner chose to fix all four groups (security, everyday bugs, Chromecast, build/CI/release) and to implement the Windows taskbar integration rather than hide the setting. Each group was built, tested and committed separately on `claude/sleepy-bardeen-yxb1o7`.
+
+**How the fixes were checked:**
+- Linux, Qt 6.9.3, Debug: full build with no warnings, and 5/5 test suites passing after every commit (`test_systemcomponent` 53 checks, `test_cast` 52, `test_settings` 28).
+- JavaScript: `node --check`, plus throwaway Node scripts with fake components for `inputPlugin.js`, `desktopCastPlayer.js` and the update version comparison.
+- Windows-only code (the delay-load hook, wide-character arguments, the taskbar, installer and bundle changes) can't be compiled on Linux. It is checked by the Windows CI build after the push; see the release notes for the result.
+
+Status values:
+- **Fixed**
+- **Partly**: some of the problem is fixed; the rest is listed.
+- **Left**: not changed, with the reason.
+
+### Security
+
+| ID | Status | Commit | Change |
+|---|---|---|---|
+| S1 | Fixed | 81bfe04 | `userCommand` is a private slot: the keymap still reaches it by name, and the page can't. |
+| S2 | Fixed | 81bfe04 | `openExternalUrl` accepts only `http`/`https` with a host, and `mailto`. |
+| S3 | Fixed | 81bfe04 | The page can write only settings that are visible in visible sections, plus `main.userWebClient` (http/https or empty). Bulk set, remove and reset are no longer page-callable. Custom mpv options can't set scripts, IPC, config paths, logs or output files. |
+| S4 | Fixed | 81bfe04 | A link click to a different origin is opened in the browser instead of in the app window. Redirects and script navigation are still allowed: Jellyfin's own login flows need them. |
+| S5 | Fixed | 81bfe04 | The User-Agent is length-quoted (`%N%`), so commas can't add options. |
+| S6 | Fixed | 81bfe04 | `networkAddresses` and `debugInformation` are no longer page-callable. |
+| S7 | Left | 6be32f8 | Comment only. AppImages run on systems where unprivileged user namespaces are often off, and the sandbox then can't start. This needs testing on a range of distributions before changing. |
+
+### Everyday bugs
+
+| ID | Status | Commit | Change |
+|---|---|---|---|
+| B1 | Fixed | 5d1112f, 50a7f6c | `/DELAYLOAD` is on the executable. A delay-load hook loads `libmpv-fallback.dll` on CPUs without AVX2. CI fails if the exe doesn't delay-load `libmpv-2.dll`. |
+| B2 | Fixed | 5d1112f | Fullscreen state is tracked in its own member. |
+| B3 | Fixed | 5d1112f | IPv6 hosts are re-bracketed. The test that expected the wrong output was corrected. |
+| B4 | Fixed | 81bfe04 | "Reset Saved Server" calls `window.showServerSelection()`, which clears the server and loads the bundled page. |
+| B5 | Fixed | 5d1112f | Volume is saved as 0–1. |
+| B6 | Fixed | 5d1112f | Subtitles load with `mpv_command_async`, and errors are logged from the reply. |
+| B7 | Fixed | 5d1112f | An audio index that isn't in mpv's track list, or `null`, becomes `auto`. The DirectStream case is covered by the same check. |
+| B8 | Fixed | 81bfe04 | F11, Alt+Enter and page fullscreen go through `window.setFullScreen`. |
+| B9 | Fixed | 81bfe04 | New-window requests open `request.requestedUrl`. |
+| B10 | Fixed | 5d1112f | A non-empty config file that fails to parse is copied to `<name>.broken` before defaults are written. |
+| B11 | Fixed | 5d1112f | `qCritical` instead of `qFatal`, so the error dialog shows. |
+| B12 | Fixed | 5d1112f | Arguments come from `CommandLineToArgvW` on Windows and `fromLocal8Bit` elsewhere. |
+| B13 | Fixed | 5d1112f | Handlers are kept and removed with the same function. |
+| B14 | Fixed | 63aff1e | New `WinTaskbar` (ITaskbarList3): Previous/Play-Pause/Next thumbnail buttons and a progress bar while playing. It re-adds them after an Explorer restart. |
+| B15 | Fixed | 5d1112f | `"Media Fast Forward"`. |
+| B16 | Fixed | 5d1112f | The old reply is disconnected before abort, and cancelled replies are ignored. |
+| B17 | Fixed | 5d1112f | Optional chaining. |
+| B18 | Fixed | 5d1112f | Cancelling a fade settles its promise, and a token stops superseded fades. |
+| B19 | Fixed | 5d1112f | The wakeup callback is set before log messages are requested. |
+| B20 | Left | — | It is in the `external/mpvqt` submodule (upstream code). Fixing it means carrying a patch on the submodule. The leak is small (one node per command). |
+| B21 | Fixed | 5d1112f | One key name, read and written. |
+| B22 | Fixed | 81bfe04 | The broken link is replaced with text. |
+| B23 | Fixed | 3eb1954 | Shadowed duplicates removed (the entry that was actually in effect is kept, so behaviour is unchanged). |
+| B24 | Fixed | 63aff1e | SMTC Play sends `play`, and Pause sends `pause`. |
+
+### Chromecast
+
+| ID | Status | Commit | Change |
+|---|---|---|---|
+| C1 | Fixed | 40d509f | Each record that is due for refresh is asked about. A record that is about to expire is left out of the known answers. |
+| C2 | Fixed | 40d509f | Only records that belong to Cast services are cached. TTLs are capped at 4500 s. Unreferenced records are pruned. |
+| C3 | Fixed | 8268201 | The player tracks whether it holds a session, and releases itself when a switch fails. |
+| C4 | Fixed | 8268201 | `playbackstop` is sent for the old item on a switch. |
+| C5 | Fixed | 8268201 | `sendMessage` always returns a promise, and every caller handles rejection. |
+| C6 | Fixed | 40d509f | Field 0, field numbers above 2^29−1 and overflowing varints are rejected. |
+| C7 | Fixed | 40d509f | An SRV record must be at least 7 bytes, and its target must end inside the record. |
+| C8 | Fixed | 40d509f | The give-up deadline is reset only after a rejoin has held for 60 s. |
+| C9 | Fixed | 40d509f | Republishing and rescheduling happen only when `ingest` reports a change. |
+| Tests | Fixed | 40d509f, e58adc9 | `test_cast` went from 39 to 52 checks: mixed TTLs, other services, PING→PONG, liveness, switching, malformed varints. The JS is checked with a throwaway Node script, not an automated test. |
+
+### Build, CI and release
+
+| ID | Status | Commit | Change |
+|---|---|---|---|
+| R1 | Partly | f9e87ba | libmpv archives are pinned by SHA-256, `install-qt-action` is pinned to a commit, `vc_redist` is checked for a valid Microsoft Authenticode signature, and `curl -f` is used. Left: Inno Setup comes from Chocolatey unpinned. Pinning needs a checksum for a specific installer version and was left for a later change. |
+| R2 | Fixed (unverified) | 0aa4434 | lcov ignores the "inconsistent" error. It is confirmed only once the `test` workflow passes on GitHub. |
+| R3 | Fixed | f5e6374, 9e87a33 | `VERSION_SUFFIX` (e.g. `-fork.3`) reaches the app version, the installer's AppVersion and the file names. The release workflow derives it from the tag. The AppId stays upstream's on purpose: changing it would stop upgrades of existing installs. |
+| R4 | Fixed | 9e87a33 | The release fails if the tag exists, checked before the build and again before publishing. |
+| R5 | Fixed (unverified) | f5e6374 | The installer compares the registry VC runtime version with the bundled `vcruntime140.dll`. It relies on Inno's `GetVersionComponents`, so it is checked by the Windows CI build only. |
+| R6 | Fixed | 0aa4434 | The PR number must be a plain number, and that PR's head commit must be the commit that was tested; otherwise nothing is posted. Backticks are stripped and the text is capped at 8000 bytes. |
+| R7 | Fixed | 8d0a4f6 | The update check reads this fork's releases (`UPDATE_REPOSITORY`), including pre-releases. It skips drafts and links to other repositories. |
+| R8 | Partly | 6be32f8 | `debian/rules` builds with static MpvQt. `build-linux` publishes only from upstream. EOL distributions were dropped. Left: `debian/changelog` still names upstream versions. The Debian build has not been run here. |
+| R9 | Fixed | f5e6374 | The no-op `-flto` was removed. |
+| R10 | Fixed | f5e6374 | The bundle step finds the VC runtime in `dev/windows/deps`. Every 7-Zip call in `setup.bat` uses the quoted path. |
+| R11 | Fixed | 6be32f8 | The loop uses `if/then`, so `find` order no longer fails the step. |
+| R12 | Partly | f5e6374 | The QML debugger plugins and the NMEA plugin are dropped. `opengl32sw.dll` is kept on purpose: it is Qt's fallback on PCs with no working OpenGL driver (VMs, Remote Desktop). |
+| R13 | Fixed | f9e87ba | Qt is cached. `claude/**` pushes wait 45 s and cancel when the same commit is on master. Push builds use `lzma2/fast`; releases keep ultra. `brew update` was dropped on macOS. |
+
+### Platform
+
+| ID | Status | Commit | Change |
+|---|---|---|---|
+| P1 | Fixed | 8957ad9 | Until a `_UP` event is seen, each LIRC event is a single key press, not a held key. |
+| P2 | Fixed | 8957ad9 | The port is cleared after a failed open, so the next scan retries. |
+| P3 | Left | — | Deciding which actions may auto-repeat needs a per-action list (seek should repeat, toggles shouldn't). That is a behaviour change worth its own review. |
+| P4 | Left | — | Needs MPRIS and macOS testing on those platforms, which wasn't possible here. |
+| P5 | Fixed | 3eb1954 | The mode is restored on quit. *Not fixed*: a crash still leaves the mode changed. |
+| P6 | Fixed | 8957ad9 | Errors are read from the `QDBusMessage` type. |
+| P7 | Left | — | Low impact, and it needs an MPRIS client to test against. |
+
+### Performance
+
+| ID | Status | Commit | Change |
+|---|---|---|---|
+| O1 | Partly | 3eb1954 | The `state` section (window geometry) is no longer sent to the page. The file is still written on each change. |
+| O2 | Fixed | 3eb1954 | The log rotates at 50 MB during a session. |
+| O3 | Fixed | 3eb1954 | No re-scan when no mode was switched. |
+| O4 | Left | — | The page's progress bar and the Cast relay depend on the update rate. Changing it needs playback testing. |
+| O5 | Left | — | Harmless (the same options applied twice). Left to keep the player change set small. |
+| O6 | Fixed | 3eb1954 | The setting is read only for key and wheel events. |
