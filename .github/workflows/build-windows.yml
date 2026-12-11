@@ -111,7 +111,8 @@ jobs:
         if ($p.ExitCode -ne 0) { throw "Inno Setup installer exited with $($p.ExitCode)" }
         $iscc = Join-Path $dir 'ISCC.exe'
         if (-not (Test-Path $iscc)) { throw "ISCC.exe not found in $dir" }
-        Write-Host "Inno Setup $((Get-Item $iscc).VersionInfo.ProductVersion) at $iscc"
+        # ISCC.exe carries no version resource; the compile log prints the engine version.
+        Write-Host "Inno Setup $env:INNO_VERSION installed at $iscc"
         # Windows PowerShell's Out-File -Encoding utf8 would add a BOM to the env file.
         [IO.File]::AppendAllText($env:GITHUB_ENV, "INNO_ISCC=$iscc`n", (New-Object Text.UTF8Encoding $false))
       shell: powershell
