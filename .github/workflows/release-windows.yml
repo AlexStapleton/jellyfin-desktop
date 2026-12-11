@@ -4,9 +4,9 @@ name: Release Windows build
 # branch, runs the same tests and package checks as build-windows, and
 # publishes them as a GitHub release. Start it from the Actions tab.
 # The release notes come from docs/releases/<tag>.md.
-# The tag must be v<contents of VERSION> plus a suffix, e.g. v2.1.0-pre2-fork.3;
-# the suffix (-fork.3) is built into the app and installer version and the
-# file names, so fork builds are distinguishable from upstream ones.
+# The tag must be v<contents of VERSION>, e.g. v2.2.0, optionally plus a suffix,
+# e.g. v2.2.0-fork.1; a suffix (-fork.1) is built into the app and installer
+# version and the file names.
 
 on:
   workflow_dispatch:
@@ -14,7 +14,7 @@ on:
       # No default: a default tag goes stale after every release and was
       # easy to submit unchanged.
       tag:
-        description: Release tag to create, e.g. v2.1.0-pre2-fork.6 (must have docs/releases/<tag>.md)
+        description: Release tag to create, e.g. v2.2.0 or v2.2.0-fork.1 (must have docs/releases/<tag>.md)
         type: string
         required: true
       prerelease:
@@ -67,8 +67,10 @@ jobs:
           fi
           version="$(tr -d '[:space:]' < VERSION)"
           suffix="${TAG#"v$version"}"
-          if [[ "$suffix" == "$TAG" || ! "$suffix" =~ ^-[0-9A-Za-z._-]+$ ]]; then
-            echo "::error::Tag must be v$version followed by a suffix such as -fork.1 (VERSION is $version)."
+          # Either exactly v<VERSION> (a release of the version itself, e.g. v2.2.0)
+          # or v<VERSION> plus a suffix (a fork build of it, e.g. v2.2.0-fork.1).
+          if [[ "$suffix" == "$TAG" || ( -n "$suffix" && ! "$suffix" =~ ^-[0-9A-Za-z._-]+$ ) ]]; then
+            echo "::error::Tag must be v$version, optionally followed by a suffix such as -fork.1 (VERSION is $version)."
             exit 1
           fi
           echo "App version will be $version$suffix"

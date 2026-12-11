@@ -1,3 +1,15 @@
+jellyfin-desktop (2.2.0-1) unstable; urgency=medium
+
+  * Release 2.2.0 of the fork (github.com/AlexStapleton/jellyfin-desktop)
+  * Second code review: fixes for Reset Saved Server, SSO sign-in return,
+    --tv/--desktop, a CEC retry loop and the custom mpv option filter (now
+    an allow-list of tuning options)
+  * Chromecast: wait for the receiver app, keep the session across page
+    reloads, less discovery work
+  * See docs/reviews/2026-12-11-second-review.md for the full list
+
+ -- Jellyfin Desktop fork <noreply@github.com>  Fri, 11 Dec 2026 21:00:00 +0000
+
 jellyfin-desktop (2.1.0~pre2+fork5-1) unstable; urgency=medium
 
   * Fork build of 2.1.0-pre2 (github.com/AlexStapleton/jellyfin-desktop),

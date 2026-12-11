@@ -6,8 +6,8 @@ Releases of this fork are built and published by the **Release Windows build** w
    Pick the tag one above the newest on the [Releases page](https://github.com/AlexStapleton/jellyfin-desktop/releases). A tag that already exists stops the workflow before it builds anything; the notes file must use the same tag in its name.
 2. On GitHub, open **Actions → Release Windows build → Run workflow**. Choose `master` as the branch to release (it holds all fork work), type the tag (the field has no default, so a previous release's tag can't be submitted by accident), and leave **Mark as a pre-release** ticked for test builds.
 3. The workflow then:
-   - checks that neither the release nor the tag exists yet, that the notes file exists, and that the tag is `v` + the contents of [`VERSION`](../../VERSION) + a suffix (for example `v2.1.0-pre2-fork.3` while `VERSION` is `2.1.0-pre2`);
-   - builds the Windows app with [build-windows.yml](../../.github/workflows/build-windows.yml), passing the tag's suffix (`-fork.3`) to CMake as `VERSION_SUFFIX`, and runs the Windows unit tests and the portable package check;
+   - checks that neither the release nor the tag exists yet, that the notes file exists, and that the tag is `v` + the contents of [`VERSION`](../../VERSION), optionally followed by a suffix (for example `v2.2.0`, or `v2.2.0-fork.1`, while `VERSION` is `2.2.0`);
+   - builds the Windows app with [build-windows.yml](../../.github/workflows/build-windows.yml), passing the tag's suffix, if any (`-fork.1`), to CMake as `VERSION_SUFFIX`, and runs the Windows unit tests and the portable package check;
    - builds the Cast probe with [build-cast-probe.yml](../../.github/workflows/build-cast-probe.yml), which runs the probe tests;
    - publishes the release with the installer `.exe`, the portable ZIP, `Jellyfin-Cast-Probe.exe`, and `SHA256SUMS.txt`, tagging the commit that was built.
 
@@ -19,7 +19,9 @@ Cloud Claude sessions cannot create releases directly. The repository owner star
 
 ## Version numbers
 
-The app, the installer's version and the file names use `VERSION` plus the tag's suffix, so `v2.1.0-pre2-fork.3` produces `JellyfinDesktop-2.1.0-pre2-fork.3-x64.exe` and the app reports `2.1.0-pre2-fork.3`. Builds outside the release workflow have no suffix. Locally, pass `-DVERSION_SUFFIX=-fork.3` to CMake to get the same. When upstream bumps `VERSION`, start the fork suffix again at `-fork.1`.
+The app, the installer's version and the file names use `VERSION` plus the tag's suffix, if any: `v2.2.0` produces `JellyfinDesktop-2.2.0-x64.exe` and the app reports `2.2.0`; `v2.2.0-fork.1` produces `JellyfinDesktop-2.2.0-fork.1-x64.exe`. Builds outside the release workflow have no suffix. Locally, pass `-DVERSION_SUFFIX=-fork.1` to CMake to get the same.
+
+The fork's releases up to `v2.1.0-pre2-fork.5` used upstream's `VERSION` (`2.1.0-pre2`) with a `-fork.N` suffix. From 2.2.0 the owner chose to give the fork its own version: `VERSION` is `2.2.0`, ahead of upstream, and the release is tagged `v2.2.0` without a suffix. A future official upstream 2.2.0 would have the same version number, so the in-app update check would not offer it over this build, and its installer would replace this one (same `AppId`). For a test build of the next version, bump `VERSION` and use a suffix such as `-rc.1`.
 
 The installer keeps upstream's Inno Setup `AppId`, so a fork installer upgrades an existing install, including an upstream one, and upstream installers replace the fork. A separate `AppId` would stop upgrades of existing installs.
 
@@ -45,4 +47,4 @@ The Windows build installs a pinned Inno Setup instead of the runner's copy. To 
 
 ## Debian and Ubuntu packages
 
-The bundled MpvQt needs Qt 6.7 or newer, so the `.deb` builds only on Ubuntu 26.04 (resolute) and Debian 13 (trixie) and later. Older releases stop at `dpkg-checkbuilddeps` with `qt6-base-dev (>= 6.7)` unmet. For a new fork release, add an entry at the top of [debian/changelog](../../debian/changelog), for example `2.1.0~pre2+fork4-1`. The `~` keeps it below the final `2.1.0`.
+The bundled MpvQt needs Qt 6.7 or newer, so the `.deb` builds only on Ubuntu 26.04 (resolute) and Debian 13 (trixie) and later. Older releases stop at `dpkg-checkbuilddeps` with `qt6-base-dev (>= 6.7)` unmet. For a new release, add an entry at the top of [debian/changelog](../../debian/changelog), for example `2.2.0-1`. For a pre-release use `~`, for example `2.3.0~rc1-1`: the `~` keeps it below the final `2.3.0`.
