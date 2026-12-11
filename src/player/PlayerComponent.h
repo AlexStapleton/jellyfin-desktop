@@ -26,6 +26,10 @@ class PlayerComponent : public ComponentBase
   DEFINE_SINGLETON(PlayerComponent);
 
 public:
+  // Custom mpv options ("other" settings section) that are safe to apply. Options that
+  // run programs, load scripts, open control channels or write files are refused.
+  static bool isAllowedCustomMpvOption(const QString& option);
+
   const char* componentName() override { return "player"; }
   bool componentExport() override { return true; }
   bool componentInitialize() override;
@@ -107,7 +111,6 @@ public:
   // only. If no video is running, render a black background only.
   Q_INVOKABLE virtual void setVideoOnlyMode(bool enable);
 
-  Q_INVOKABLE void userCommand(QString command);
 
   // Set the region in which video should be rendered. This uses Qt pixel
   // coordinates (x=0,y=0 is the top/left corner).
@@ -227,6 +230,12 @@ Q_SIGNALS:
 
   // Buffered ranges from demuxer-cache-state, as list of {start, end} in ticks
   void bufferedRangesUpdated(const QVariantList& ranges);
+
+private Q_SLOTS:
+  // Host command "player" for input maps. A private slot so the input component can
+  // still call it by name, while the web channel (which only publishes public methods)
+  // can't: it passes the text straight to mpv, whose "run" command starts programs.
+  void userCommand(QString command);
 
 private:
   // this is the function actually implemented in the backends. the variantmap contains

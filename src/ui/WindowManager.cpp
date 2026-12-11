@@ -418,6 +418,23 @@ void WindowManager::onScreenDpiChanged(qreal dpi)
 }
 
 ///////////////////////////////////////////////////////////////////////////////////////////////////
+void WindowManager::showServerSelection()
+{
+  SettingsSection* main = SettingsComponent::Get().getSection(SETTINGS_SECTION_MAIN);
+  if (main)
+  {
+    main->setValue("userWebClient", QString());
+    SettingsComponent::Get().saveSettings();
+  }
+
+  if (!m_window)
+    return;
+  QObject* web = m_window->findChild<QObject*>("web");
+  if (web)
+    web->setProperty("url", QUrl(SettingsComponent::Get().getWebClientUrl(true)));
+}
+
+///////////////////////////////////////////////////////////////////////////////////////////////////
 void WindowManager::updateMainSectionSettings(const QVariantMap& values)
 {
   // Fullscreen

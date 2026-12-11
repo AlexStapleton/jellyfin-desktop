@@ -561,7 +561,28 @@ QStringList SystemComponent::networkAddresses() const
 /////////////////////////////////////////////////////////////////////////////////////////
 void SystemComponent::openExternalUrl(const QString& url)
 {
-  QDesktopServices::openUrl(QUrl(url));
+  // Page code (and links in server-supplied metadata) can reach this. On Windows,
+  // QDesktopServices hands any scheme to the shell, including file:// paths to
+  // programs and protocol handlers such as ms-msdt: or search-ms:, so only web
+  // and mail links are opened.
+  if (!isAllowedExternalUrl(url))
+  {
+    qWarning() << "Refused to open a link with scheme" << QUrl(url).scheme();
+    return;
+  }
+  QDesktopServices::openUrl(QUrl(url, QUrl::StrictMode));
+}
+
+/////////////////////////////////////////////////////////////////////////////////////////
+bool SystemComponent::isAllowedExternalUrl(const QString& url)
+{
+  const QUrl parsed(url, QUrl::StrictMode);
+  if (!parsed.isValid())
+    return false;
+  const QString scheme = parsed.scheme().toLower();
+  if (scheme == "mailto")
+    return true;
+  return (scheme == "http" || scheme == "https") && !parsed.host().isEmpty();
 }
 
 /////////////////////////////////////////////////////////////////////////////////////////

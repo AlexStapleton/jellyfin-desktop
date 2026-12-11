@@ -34,7 +34,13 @@ public:
   const QVariantMap descriptions() const;
   const QVariantMap sectionOrder() const;
 
-  bool isValueHidden(const QString& key) const { return m_values[key]->isHidden(); }
+  // Unknown keys count as hidden: callers use this to decide what the page may see or change.
+  bool isValueHidden(const QString& key) const
+  {
+    SettingsValue* value = m_values.value(key, nullptr);
+    return !value || value->isHidden();
+  }
+  bool hasValue(const QString& key) const { return m_values.contains(key); }
   int orderIndex() const { return m_orderIndex; }
 
   void setHidden(bool hidden=true)

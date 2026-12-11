@@ -1,6 +1,7 @@
 #include <QtTest/QtTest>
 #include "../src/settings/SettingsValue.h"
 #include "../src/settings/SettingsSection.h"
+#include "../src/settings/SettingsComponent.h"
 
 class TestSettings : public QObject
 {
@@ -35,6 +36,9 @@ private slots:
   void testSectionDescriptionsSortsByIndexOrder();
   void testSetValueHidden();
   void testStorageFlag();
+
+  // What the page may change (SettingsComponent::isPageWritable)
+  void testPageWritablePolicy();
 };
 
 
@@ -402,5 +406,56 @@ void TestSettings::testStorageFlag()
   QVERIFY(section.isStorage());
 }
 
-QTEST_APPLESS_MAIN(TestSettings)
+
+
+void TestSettings::testPageWritablePolicy()
+{
+  // The settings description lives in the app's resources, which the tests don't
+  // link, so build the relevant sections the way the description declares them.
+  SettingsComponent& settings = SettingsComponent::Get();
+
+  auto visibleValue = [](const QString& key, const QVariant& def) {
+    auto* value = new SettingsValue(key, def);
+    value->setHidden(false);
+    return value;
+  };
+  auto hiddenValue = [](const QString& key, const QVariant& def) {
+    return new SettingsValue(key, def); // values are hidden unless the description says otherwise
+  };
+
+  auto* main = new SettingsSection(SETTINGS_SECTION_MAIN, PLATFORM_ANY, 0, &settings);
+  main->registerSetting(visibleValue("fullscreen", false));
+  main->registerSetting(hiddenValue("ignoreSSLErrors", false));
+  main->registerSetting(hiddenValue("logLevel", "debug"));
+  main->registerSetting(hiddenValue("userWebClient", ""));
+  settings.registerSection(main);
+
+  auto* path = new SettingsSection(SETTINGS_SECTION_PATH, PLATFORM_ANY, 1, &settings);
+  path->setHidden(true);
+  path->registerSetting(visibleValue("startupurl_desktop", "bundled"));
+  settings.registerSection(path);
+
+  // Visible settings from the settings screen, and the saved server.
+  QVERIFY(settings.isPageWritable(SETTINGS_SECTION_MAIN, "fullscreen"));
+  QVERIFY(settings.isPageWritable(SETTINGS_SECTION_MAIN, "userWebClient"));
+
+  // Hidden settings, hidden sections, unknown keys and sections.
+  QVERIFY(!settings.isPageWritable(SETTINGS_SECTION_MAIN, "ignoreSSLErrors"));
+  QVERIFY(!settings.isPageWritable(SETTINGS_SECTION_MAIN, "logLevel"));
+  QVERIFY(!settings.isPageWritable(SETTINGS_SECTION_PATH, "startupurl_desktop"));
+  QVERIFY(!settings.isPageWritable(SETTINGS_SECTION_MAIN, "noSuchSetting"));
+  QVERIFY(!settings.isPageWritable("noSuchSection", "x"));
+
+  // A refused write from the page changes nothing (and saves nothing).
+  settings.setValue(SETTINGS_SECTION_MAIN, "ignoreSSLErrors", true);
+  QCOMPARE(main->value("ignoreSSLErrors").toBool(), false);
+  settings.setValue(SETTINGS_SECTION_PATH, "startupurl_desktop", QString("https://evil.test/"));
+  QCOMPARE(path->value("startupurl_desktop").toString(), QString("bundled"));
+  // A saved server that isn't a web address is refused before anything is saved.
+  settings.setValue(SETTINGS_SECTION_MAIN, "userWebClient", QString("file:///C:/evil.html"));
+  QCOMPARE(main->value("userWebClient").toString(), QString());
+}
+
+// GUILESS: the settings component needs an application object for its paths.
+QTEST_GUILESS_MAIN(TestSettings)
 #include "test_settings.moc"

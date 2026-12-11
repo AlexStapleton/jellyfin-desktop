@@ -52,11 +52,14 @@ public:
 
   Q_INVOKABLE QString getUserAgent();
 
-  Q_INVOKABLE QString debugInformation();
+  // Native only: not invokable, so pages in the view can't read local paths and LAN addresses.
+  QString debugInformation();
 
-  Q_INVOKABLE QStringList networkAddresses() const;
+  QStringList networkAddresses() const;
 
   Q_INVOKABLE void openExternalUrl(const QString& url);
+  // Only http(s) links with a host, and mailto:, may be handed to the desktop.
+  static bool isAllowedExternalUrl(const QString& url);
 
   Q_INVOKABLE QString getNativeShellScript();
 

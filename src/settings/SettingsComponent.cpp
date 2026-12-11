@@ -10,6 +10,7 @@
 #include "Names.h"
 
 #include <QSaveFile>
+#include <QUrl>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QJsonArray>
@@ -374,14 +375,43 @@ QVariant SettingsComponent::value(const QString& sectionID, const QString &key)
 }
 
 ///////////////////////////////////////////////////////////////////////////////////////////////////
-void SettingsComponent::setValue(const QString& sectionID, const QString &key, const QVariant &value)
+bool SettingsComponent::isPageWritable(const QString& sectionID, const QString& key)
 {
   SettingsSection* section = getSection(sectionID);
-  if (!section)
+  if (!section || !section->hasValue(key))
+    return false;
+
+  // The server chooser (find-webclient.js) and "Reset Saved Server" store the server here.
+  if (sectionID == SETTINGS_SECTION_MAIN && key == "userWebClient")
+    return true;
+
+  return !section->isHidden() && !section->isValueHidden(key);
+}
+
+///////////////////////////////////////////////////////////////////////////////////////////////////
+void SettingsComponent::setValue(const QString& sectionID, const QString &key, const QVariant &value)
+{
+  // Called by page code through the web channel, so only settings the user can change
+  // in the settings screen are accepted. Hidden settings (certificate checks, start
+  // URLs, window state) are changed by native code through SettingsSection directly.
+  if (!isPageWritable(sectionID, key))
   {
-    qCritical() << "Section" << sectionID << "is unknown";
+    qWarning() << "Refused to change setting" << sectionID << key << "from the page";
     return;
   }
+
+  if (sectionID == SETTINGS_SECTION_MAIN && key == "userWebClient")
+  {
+    const QString url = value.toString();
+    const QString scheme = QUrl(url).scheme().toLower();
+    if (!url.isEmpty() && scheme != "http" && scheme != "https")
+    {
+      qWarning() << "Refused a saved server address that is not http or https";
+      return;
+    }
+  }
+
+  SettingsSection* section = getSection(sectionID);
   section->setValue(key, value);
   saveSection(section);
 }

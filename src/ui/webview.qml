@@ -44,8 +44,10 @@ Window
     }
   }
 
+  // Fullscreen changes go through the window component so it can restore a
+  // maximized window on the way out and keep the "fullscreen" setting in step.
   function toggleFullscreen() {
-    visibility = (visibility === Window.FullScreen) ? Window.Windowed : Window.FullScreen
+    components.window.setFullScreen(visibility !== Window.FullScreen)
   }
 
   function toggleDebug() {
@@ -53,7 +55,7 @@ Window
   }
 
   function setFullScreen(enable) {
-    visibility = enable ? Window.FullScreen : Window.Windowed
+    components.window.setFullScreen(enable)
   }
 
   function minimizeWindow() {
@@ -259,11 +261,6 @@ Window
     profile.httpCacheType: WebEngineProfile.DiskHttpCache
     url: mainWindow.webUrl
     focus: true
-    property string currentHoveredUrl: ""
-    onLinkHovered: function(hoveredUrl)
-    {
-      web.currentHoveredUrl = hoveredUrl;
-    }
     profile.persistentCookiesPolicy: WebEngineProfile.AllowPersistentCookies
     profile.offTheRecord: false
     profile.storageName: "JellyfinDesktopStorage"
@@ -325,16 +322,41 @@ Window
         errorLabel.text = "Error loading client, this is bad and should not happen<br>" +
                           "You can try to <a href='reload'>reload</a> or head to our <a href='http://jellyfin.org'>support page</a><br><br>Actual Error: <pre>" +
                           loadingInfo.errorString + " [" + loadingInfo.errorCode + "]</pre><br><br>" +
-                          "Provide the <a target='_blank' href='file://"+ components.system.logFilePath + "'>logfile</a> as well."
+                          "Please include the log file (in the app's logs folder) when asking for help."
       }
     }
 
-    onNewWindowRequested:
+    // scheme://host:port of a URL, lower-cased, or the whole URL if it has none.
+    function originOf(url)
+    {
+      var text = String(url);
+      var match = text.match(/^([a-z][a-z0-9+.-]*:\/\/[^\/?#]*)/i);
+      return match ? match[1].toLowerCase() : text;
+    }
+
+    // Every page shown in this view gets the native bridge. A link in server content
+    // (an item's homepage, an overview) must not take the view to another site, so
+    // clicked links to a different origin open in the system browser instead.
+    onNavigationRequested: function(request)
+    {
+      if (request.isMainFrame &&
+          request.navigationType === WebEngineNavigationRequest.LinkClickedNavigation &&
+          originOf(request.url) !== originOf(web.url))
+      {
+        console.log("Opening link to another site in the system browser");
+        request.reject();
+        components.system.openExternalUrl(String(request.url));
+        return;
+      }
+      request.accept();
+    }
+
+    onNewWindowRequested: function(request)
     {
       if (request.userInitiated)
       {
-        console.log("Opening external URL: " + web.currentHoveredUrl)
-        components.system.openExternalUrl(web.currentHoveredUrl)
+        console.log("Opening a new-window link in the system browser");
+        components.system.openExternalUrl(String(request.requestedUrl))
       }
     }
 

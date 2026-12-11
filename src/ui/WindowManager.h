@@ -53,6 +53,10 @@ public:
   // Window activation
   Q_INVOKABLE void raiseWindow();
 
+  // Forget the saved server and show the bundled server chooser again. The chooser is
+  // a qrc: page, which a page loaded from the server can't navigate to by itself.
+  Q_INVOKABLE void showServerSelection();
+
 public slots:
   void toggleFullscreen();
 

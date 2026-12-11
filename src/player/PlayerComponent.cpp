@@ -335,9 +335,14 @@ void PlayerComponent::queueMedia(const QString& url, const QVariantMap& options,
   QString pause = options["autoplay"].toBool() ? "no" : "yes";
   extraArgs += "pause=" + pause + ",";
 
+  // The user agent comes from the page. mpv's "%len%value" form takes the next len
+  // bytes literally, so a comma or quote in it can't add other per-file options.
   QString userAgent = metadata["headers"].toMap()["User-Agent"].toString();
   if (userAgent.size())
-    extraArgs += "user-agent=" + userAgent + ",";
+  {
+    const QByteArray userAgentUtf8 = userAgent.toUtf8();
+    extraArgs += "user-agent=%" + QString::number(userAgentUtf8.size()) + "%" + userAgent + ",";
+  }
 
   // Make sure the list of requested codecs is reset.
   extraArgs += "ad=,";
@@ -1532,6 +1537,33 @@ void PlayerComponent::setVideoConfiguration()
 
 
 ///////////////////////////////////////////////////////////////////////////////////////////////////
+// The custom mpv configuration ("other" section) is a setting the page can change, so
+// options that run programs, load scripts, open control channels or write files are
+// refused. Everything else (video/audio/subtitle tuning) is still allowed.
+bool PlayerComponent::isAllowedCustomMpvOption(const QString& option)
+{
+  QString key = option.trimmed().toLower();
+  if (key.startsWith("--"))
+    key = key.mid(2);
+
+  static const QStringList blocked = {
+    "script", "scripts", "scripts-append", "scripts-add", "scripts-set", "scripts-pre",
+    "scripts-clr", "scripts-remove", "scripts-toggle", "load-scripts", "script-opts",
+    "script-opts-append", "script-opts-add", "script-opts-set", "script-opts-remove",
+    "ytdl", "ytdl-path", "ytdl-format", "ytdl-raw-options", "input-ipc-server",
+    "input-ipc-client", "input-conf", "input-commands", "include", "config", "config-dir",
+    "use-filedir-conf", "log-file", "dump-stats", "stream-record", "record-file", "o",
+    "screenshot-directory", "screenshot-dir", "watch-later-directory", "watch-later-dir",
+    "save-position-on-quit",
+  };
+  if (blocked.contains(key))
+    return false;
+  if (key.startsWith("script") || key.startsWith("ytdl") || key.startsWith("input-ipc"))
+    return false;
+  return true;
+}
+
+///////////////////////////////////////////////////////////////////////////////////////////////////
 void PlayerComponent::setOtherConfiguration()
 {
   if (!m_mpv) return;
@@ -1548,6 +1580,12 @@ void PlayerComponent::setOtherConfiguration()
     {
       QString configurationKey = configuration.left(splitIndex).remove(QRegularExpression("^([\"]+)")).remove(QRegularExpression("([\"]+)$"));
       QString configurationValue = configuration.right(configurationLength - splitIndex - 1).remove(QRegularExpression("^([\"]+)")).remove(QRegularExpression("([\"]+)$"));
+      if (!isAllowedCustomMpvOption(configurationKey))
+      {
+        qWarning() << "Ignoring custom mpv option" << configurationKey
+                   << "- it can run programs, load scripts or write files";
+        continue;
+      }
       m_mpv->setProperty( configurationKey, configurationValue);
     }
   }
@@ -1565,6 +1603,8 @@ void PlayerComponent::updateConfiguration()
 /////////////////////////////////////////////////////////////////////////////////////////
 void PlayerComponent::userCommand(QString command)
 {
+  if (!m_mpv)
+    return;
   QByteArray cmdUtf8 = command.toUtf8();
   mpv_command_string(m_mpv->mpv(), cmdUtf8.data());
 }

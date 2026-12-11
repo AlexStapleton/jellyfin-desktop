@@ -1,6 +1,6 @@
 # Native bridge inventory (SEC-1)
 
-Baseline source revision `7093013`. This is a caller inventory and proposed policy. The current app has a shared WebChannel. The origin policy has yet to be implemented or verified.
+Baseline source revision `7093013`. This is a caller inventory and proposed policy. The current app has a shared WebChannel. A partial origin policy is in place (2026-12-11, below): clicked links to another site leave the app. Full per-origin interfaces have yet to be implemented.
 
 **Implemented on the working branch (2026-12-10):**
 
@@ -9,9 +9,10 @@ Baseline source revision `7093013`. This is a caller inventory and proposed poli
 | Script and crash commands moved to native input dispatch | `3e92df9` | `runUserScript` and `crashApp` are no longer invokable from pages. `InputComponent::executeActions` is removed. `mpvVideoPlayer.js` calls `window.toggleFullscreen()` instead. |
 | Page-fetch method removed | `de05ae1` | `fetchPageForCSPWorkaround`, its `pageContentReady` signal, `jmpFetchPage`, and the QML navigation handler are removed. |
 | Display, power, and taskbar kept native | `ba5fc0b` | These components return `false` from `componentExport()` and are no longer published on the WebChannel. |
+| Security fixes from the 2026-12-11 review | see [the review](../reviews/2026-12-11-full-review.md) | `player.userCommand` and the settings host commands are private slots (input maps still reach them; the page can't). `settings.setValue` only accepts visible settings plus `main.userWebClient` (http/https only); `setValues`, `removeValue`, `resetToDefault` and `resetToDefaultAll` are native-only. `system.openExternalUrl` opens only http(s) links with a host and `mailto:`. `system.debugInformation` and `networkAddresses` are native-only. Custom mpv options that run programs, load scripts or write files are ignored. The page's User-Agent is passed to mpv length-quoted. In `webview.qml`, a clicked link to a different origin opens in the system browser instead of replacing the page, and new-window requests open the requested URL. New `window.showServerSelection()` replaces the broken file: navigation behind "Reset Saved Server". |
 | Cast sender component added | `da94ad4` | New exported `cast` object for [desktopCastPlayer.js](../../native/desktopCastPlayer.js). Its methods are listed in the table below. |
 
-`test_systemcomponent` asserts that the removed methods are absent and that `window.toggleFullscreen()` remains a slot. `test_cast` covers the `cast` component's input checks. The upstream changes merged through `1539cc8` add no WebChannel methods. Windows pointer-device reporting uses Chromium flags in `main.cpp`.
+`test_systemcomponent` asserts that the removed methods are absent, that `window.toggleFullscreen()` remains a slot, that the native-only methods above are not published, and which link schemes and custom mpv options are allowed. `test_settings` covers which settings the page may change. `test_cast` covers the `cast` component's input checks. The upstream changes merged through `1539cc8` add no WebChannel methods. Windows pointer-device reporting uses Chromium flags in `main.cpp`.
 
 ## Entrypoints
 

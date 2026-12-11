@@ -593,8 +593,9 @@ async function showSettingsModal() {
         resetSavedServer.style.marginRight = "auto";
         resetSavedServer.style.maxWidth = "50%";
         resetSavedServer.addEventListener("click", async () => {
-            window.jmpInfo.settings.main.userWebClient = '';
-            window.location.href = jmpInfo.scriptPath + "/find-webclient.html";
+            // Native code clears the saved server and loads the bundled server chooser:
+            // a page from the server can't navigate to the app's qrc: pages itself.
+            window.api.window.showServerSelection();
         });
         group.appendChild(resetSavedServer);
     }

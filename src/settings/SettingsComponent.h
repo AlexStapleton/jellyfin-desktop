@@ -48,18 +48,12 @@ public:
 
   void setCommandLineValues(const QStringList& values);
 
-  // JS interface
+  // JS interface. setValue is the only write the page can make, and it is limited
+  // to the settings the page is allowed to change (see isPageWritable).
   Q_INVOKABLE void setValue(const QString& sectionID, const QString& key, const QVariant& value);
-  Q_INVOKABLE void setValues(const QVariantMap& options);
   Q_INVOKABLE QVariant value(const QString& sectionID, const QString& key);
   Q_INVOKABLE QVariant orderedSections();
   Q_INVOKABLE QVariant allValues(const QString& section = "");
-  // Note: the naming "remove" is a lie - it will remove the affected keys only if they are not
-  //       declared in settings_descriptions.json. Also, sections are never removed, even if they
-  //       remain empty.
-  Q_INVOKABLE void removeValue(const QString& sectionOrKey);
-  Q_INVOKABLE void resetToDefaultAll();
-  Q_INVOKABLE void resetToDefault(const QString& sectionID);
   Q_INVOKABLE QVariantList settingDescriptions();
   Q_INVOKABLE QString getWebClientUrl(bool desktop);
   Q_INVOKABLE QString getExtensionPath();
@@ -70,9 +64,19 @@ public:
   Q_INVOKABLE bool allowBrowserZoom();
   bool enableWindowsTrayIcon();
 
-  // host commands
-  Q_SLOT Q_INVOKABLE void cycleSettingCommand(const QString& args);
-  Q_SLOT Q_INVOKABLE void setSettingCommand(const QString& args);
+  // Native-only writes. These are not invokable from the page: any web page shown in
+  // the view can reach invokable methods through the web channel.
+  void setValues(const QVariantMap& options);
+  // Note: the naming "remove" is a lie - it will remove the affected keys only if they are not
+  //       declared in settings_descriptions.json. Also, sections are never removed, even if they
+  //       remain empty.
+  void removeValue(const QString& sectionOrKey);
+  void resetToDefaultAll();
+  void resetToDefault(const QString& sectionID);
+
+  // True if page code may change this setting: a visible setting in a visible section,
+  // plus the few hidden ones the bundled pages need (the saved server address).
+  bool isPageWritable(const QString& sectionID, const QString& key);
 
   void updatePossibleValues(const QString& sectionID, const QString& key, const QVariantList& possibleValues);
 
@@ -103,6 +107,12 @@ public:
   static bool resetAndSaveOldConfiguration();
 
   void registerSection(SettingsSection* section);
+
+private Q_SLOTS:
+  // Host commands for input maps. Private slots: the input component can still call
+  // them by name, but the web channel only publishes public methods.
+  void cycleSettingCommand(const QString& args);
+  void setSettingCommand(const QString& args);
 
 private:
   explicit SettingsComponent(QObject *parent = nullptr);

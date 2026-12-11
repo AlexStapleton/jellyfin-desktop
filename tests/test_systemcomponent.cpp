@@ -3,6 +3,8 @@
 #include "../src/system/SystemComponent.h"
 #include "../src/ui/WindowManager.h"
 #include "../src/utils/Utils.h"
+#include "../src/settings/SettingsComponent.h"
+#include "../src/player/PlayerComponent.h"
 
 class TestSystemComponent : public QObject
 {
@@ -12,6 +14,10 @@ private slots:
   void testExtractBaseUrl_data();
   void testExtractBaseUrl();
   void testNativeInputBridgeBoundary();
+  void testWebBridgeHidesNativeOnlyMethods();
+  void testExternalUrlSchemes_data();
+  void testExternalUrlSchemes();
+  void testCustomMpvOptions();
   void testPlaybackArtworkUrl_data();
   void testPlaybackArtworkUrl();
 };
@@ -159,6 +165,73 @@ void TestSystemComponent::testNativeInputBridgeBoundary()
   QVERIFY(SystemComponent::staticMetaObject.indexOfMethod("fetchPageForCSPWorkaround(QString)") < 0);
   QVERIFY(InputComponent::staticMetaObject.indexOfMethod("executeActions(QStringList)") < 0);
   QVERIFY(WindowManager::staticMetaObject.indexOfSlot("toggleFullscreen()") >= 0);
+}
+
+// QWebChannel publishes only public methods (slots and Q_INVOKABLEs) to the page.
+static bool publishedToPage(const QMetaObject& meta, const char* signature)
+{
+  const int index = meta.indexOfMethod(QMetaObject::normalizedSignature(signature));
+  if (index < 0)
+    return false;
+  const QMetaMethod method = meta.method(index);
+  return method.access() == QMetaMethod::Public &&
+         (method.methodType() == QMetaMethod::Slot || method.methodType() == QMetaMethod::Method);
+}
+
+void TestSystemComponent::testWebBridgeHidesNativeOnlyMethods()
+{
+  // Passes text straight to mpv, whose "run" command starts programs.
+  QVERIFY(!publishedToPage(PlayerComponent::staticMetaObject, "userCommand(QString)"));
+  // ...but input maps must still find it by name.
+  QVERIFY(PlayerComponent::staticMetaObject.indexOfMethod("userCommand(QString)") >= 0);
+
+  // Settings writes other than the checked setValue.
+  QVERIFY(!publishedToPage(SettingsComponent::staticMetaObject, "setValues(QVariantMap)"));
+  QVERIFY(!publishedToPage(SettingsComponent::staticMetaObject, "removeValue(QString)"));
+  QVERIFY(!publishedToPage(SettingsComponent::staticMetaObject, "resetToDefault(QString)"));
+  QVERIFY(!publishedToPage(SettingsComponent::staticMetaObject, "resetToDefaultAll()"));
+  QVERIFY(!publishedToPage(SettingsComponent::staticMetaObject, "setSettingCommand(QString)"));
+  QVERIFY(!publishedToPage(SettingsComponent::staticMetaObject, "cycleSettingCommand(QString)"));
+  QVERIFY(SettingsComponent::staticMetaObject.indexOfMethod("setSettingCommand(QString)") >= 0);
+  QVERIFY(publishedToPage(SettingsComponent::staticMetaObject, "setValue(QString,QString,QVariant)"));
+
+  // Local paths and LAN addresses.
+  QVERIFY(!publishedToPage(SystemComponent::staticMetaObject, "debugInformation()"));
+  QVERIFY(!publishedToPage(SystemComponent::staticMetaObject, "networkAddresses()"));
+}
+
+void TestSystemComponent::testExternalUrlSchemes_data()
+{
+  QTest::addColumn<QString>("url");
+  QTest::addColumn<bool>("allowed");
+  QTest::newRow("https") << "https://www.imdb.com/title/tt0000001/" << true;
+  QTest::newRow("http") << "http://example.test/" << true;
+  QTest::newRow("mailto") << "mailto:someone@example.test" << true;
+  QTest::newRow("upper-case scheme") << "HTTPS://example.test/" << true;
+  QTest::newRow("file share program") << "file://server/share/setup.exe" << false;
+  QTest::newRow("local file") << "file:///C:/Windows/System32/calc.exe" << false;
+  QTest::newRow("ms-msdt") << "ms-msdt:/id PCWDiagnostic" << false;
+  QTest::newRow("search-ms") << "search-ms:query=x&crumb=location:\\\\server\\share" << false;
+  QTest::newRow("javascript") << "javascript:alert(1)" << false;
+  QTest::newRow("no host") << "https:///path" << false;
+  QTest::newRow("empty") << "" << false;
+}
+
+void TestSystemComponent::testExternalUrlSchemes()
+{
+  QFETCH(QString, url);
+  QFETCH(bool, allowed);
+  QCOMPARE(SystemComponent::isAllowedExternalUrl(url), allowed);
+}
+
+void TestSystemComponent::testCustomMpvOptions()
+{
+  for (const char* ok : {"profile", "deband", "scale", "glsl-shaders", "sub-font-size", "hwdec", "volume-max"})
+    QVERIFY2(PlayerComponent::isAllowedCustomMpvOption(ok), ok);
+  for (const char* bad : {"script", "scripts", "Scripts-Append", "script-opts", "ytdl-path", "input-ipc-server",
+                          "--input-commands", "include", "config-dir", "log-file", "stream-record", "o",
+                          "screenshot-directory", "watch-later-dir", " load-scripts "})
+    QVERIFY2(!PlayerComponent::isAllowedCustomMpvOption(bad), bad);
 }
 
 void TestSystemComponent::testPlaybackArtworkUrl_data()
