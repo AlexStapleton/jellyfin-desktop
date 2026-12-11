@@ -116,6 +116,7 @@ class Receiver:
         self.args = args
         self.log = log
         self.app_running = False
+        self.app_started = 0.0
         self.transport = "web-jellyfin-1"
         self.volume = 0.5
         self.muted = False
@@ -131,11 +132,17 @@ class Receiver:
     def status(self, request_id=0):
         apps = []
         if self.app_running:
+            namespaces = [{"name": APP_NS}] if self.namespace_ready() else []
             apps.append({"appId": self.args.app_id, "sessionId": "fake-session", "transportId": self.transport,
-                         "displayName": "Jellyfin", "namespaces": [{"name": APP_NS}]})
+                         "displayName": "Jellyfin", "namespaces": namespaces})
         self.send("receiver-0", RECEIVER_NS, {
             "type": "RECEIVER_STATUS", "requestId": request_id,
             "status": {"applications": apps, "volume": {"level": self.volume, "muted": self.muted}}})
+
+    def namespace_ready(self):
+        # With --namespace-delay the app is listed for a while before it has
+        # registered its namespace, as a slow-starting receiver app is.
+        return time.monotonic() - self.app_started >= self.args.namespace_delay
 
     def run(self):
         threading.Thread(target=self.progress_loop, daemon=True).start()
@@ -154,7 +161,10 @@ class Receiver:
             elif namespace == RECEIVER_NS:
                 self.receiver_message(kind, message)
             elif namespace == APP_NS and destination == self.transport:
-                self.app_message(message)
+                if self.namespace_ready():
+                    self.app_message(message)
+                else:
+                    self.log("dropped early", command=message.get("command"))
 
     def receiver_message(self, kind, message):
         request_id = message.get("requestId", 0)
@@ -164,6 +174,7 @@ class Receiver:
             self.log("launch", appId=message.get("appId"))
             self.app_running = message.get("appId") == self.args.app_id
             if self.app_running:
+                self.app_started = time.monotonic()
                 self.status(request_id)
             else:
                 self.send("receiver-0", RECEIVER_NS, {"type": "LAUNCH_ERROR", "requestId": request_id,
@@ -252,6 +263,9 @@ def main():
     parser.add_argument("--name", default="Fake Cast TV")
     parser.add_argument("--app-id", default="F007D354")
     parser.add_argument("--events", help="file to append JSON event lines to")
+    parser.add_argument("--namespace-delay", type=float, default=0.0, metavar="SECONDS",
+                        help="list the launched app without its message namespace for this long, "
+                             "and drop app messages sent before then")
     args = parser.parse_args()
 
     out = open(args.events, "a", buffering=1) if args.events else sys.stdout

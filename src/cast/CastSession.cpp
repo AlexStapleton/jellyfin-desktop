@@ -18,6 +18,8 @@ const QString ReceiverNs = QStringLiteral("urn:x-cast:com.google.cast.receiver")
 constexpr int HeartbeatMs = 5000;
 constexpr int LivenessMs = 30000;
 constexpr int StartTimeoutMs = 30000;
+// While the app is up but has not registered its namespace yet.
+constexpr int StatusPollMs = 1000;
 
 // The same sender description that PyChromecast sends; receivers accept it and
 // the Jellyfin receiver launched with it in field testing.
@@ -37,6 +39,16 @@ QJsonObject connectPayload()
     {"userAgent", "JellyfinDesktop"},
     {"senderInfo", senderInfo},
   };
+}
+
+bool hasAppNamespace(const QJsonArray& namespaces)
+{
+  for (const QJsonValue& value : namespaces)
+  {
+    if (value.toObject().value("name").toString() == CastSession::AppNamespace)
+      return true;
+  }
+  return false;
 }
 }
 
@@ -69,6 +81,14 @@ CastSession::CastSession(const CastDevice& device, const QString& appId, QObject
   m_liveness.setInterval(LivenessMs);
   connect(&m_liveness, &QTimer::timeout, this, [this]() {
     finish(QStringLiteral("the receiver stopped responding"), true);
+  });
+
+  // Some receivers list the app before it has registered its message
+  // namespace; messages sent before then are dropped. Ask again until it is
+  // there (the start timeout bounds this).
+  m_statusPoll.setInterval(StatusPollMs);
+  connect(&m_statusPoll, &QTimer::timeout, this, [this]() {
+    send(ReceiverId, ReceiverNs, QJsonObject{{"type", "GET_STATUS"}});
   });
 
   m_startTimeout.setSingleShot(true);
@@ -237,8 +257,27 @@ void CastSession::handleReceiverStatus(const QJsonObject& status)
   m_sessionId = sessionId;
   if (!m_appConnected)
   {
-    m_transportId = transportId;
-    send(m_transportId, ConnectionNs, connectPayload());
+    if (transportId != m_transportId)
+    {
+      // Connect to the transport right away; the receiver app may need the
+      // virtual connection before it reports itself ready.
+      m_transportId = transportId;
+      send(m_transportId, ConnectionNs, connectPayload());
+    }
+
+    // Wait until the app lists our namespace. A receiver that does not report
+    // namespaces at all is taken as ready.
+    if (app.contains("namespaces") && !hasAppNamespace(app.value("namespaces").toArray()))
+    {
+      if (!m_statusPoll.isActive())
+      {
+        qCInfo(castSession) << "Waiting for the receiver app to become ready";
+        m_statusPoll.start();
+      }
+      return;
+    }
+
+    m_statusPoll.stop();
     m_appConnected = true;
     m_everConnected = true;
     m_startTimeout.stop();
@@ -317,6 +356,7 @@ void CastSession::finish(const QString& error, bool recoverable)
   m_heartbeat.stop();
   m_liveness.stop();
   m_startTimeout.stop();
+  m_statusPoll.stop();
   if (error.isEmpty())
     qCInfo(castSession) << "Cast session closed";
   else

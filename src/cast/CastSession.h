@@ -77,6 +77,7 @@ private:
   QTimer m_heartbeat;
   QTimer m_liveness;
   QTimer m_startTimeout;
+  QTimer m_statusPoll;
   QString m_transportId;
   QString m_sessionId;
   int m_requestId = 0;

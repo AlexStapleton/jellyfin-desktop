@@ -98,6 +98,11 @@ sender only queries multicast-capable interfaces. In a container without a
 GPU or sandbox support, also set `QTWEBENGINE_CHROMIUM_FLAGS="--no-sandbox --disable-gpu"`
 and `QT_QPA_PLATFORM=xcb`.
 
+With `--namespace-delay 3` the fake receiver lists the launched app for three
+seconds before the app reports its `urn:x-cast:com.connectsdk` namespace, and
+logs app messages that arrive before then as `dropped early`, as a slow TV
+would lose them. The sender should wait, so the log should show none.
+
 The fake receiver checks the sender, not a TV: it does not decode media, and
 it fetches only the item. A real receiver also runs a bitrate test, posts its
 capabilities, requests `PlaybackInfo`, and streams.

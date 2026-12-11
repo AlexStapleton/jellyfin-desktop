@@ -166,6 +166,7 @@ public:
   LaunchMode launchMode = LaunchMode::Launch;
   bool silent = false;              // never answer anything
   bool dropAfterAppConnect = false; // drop the sender right after it joins the app
+  bool appNamespaceReady = true;    // false: the app is listed without its namespace yet
   QStringList received;          // "namespace type" for every message
   QList<QJsonObject> appMessages; // messages on the app namespace
   QString transportId = QStringLiteral("transport-1");
@@ -216,7 +217,8 @@ public:
         {"appId", AppId},
         {"sessionId", "session-1"},
         {"transportId", transportId},
-        {"namespaces", QJsonArray{QJsonObject{{"name", CastSession::AppNamespace}}}},
+        {"namespaces", appNamespaceReady ? QJsonArray{QJsonObject{{"name", CastSession::AppNamespace}}}
+                                         : QJsonArray{QJsonObject{{"name", "urn:x-cast:com.google.cast.debugoverlay"}}}},
       });
     }
     QJsonObject status{
@@ -338,6 +340,7 @@ private slots:
   // Session against the fake receiver
   void testLaunchesAndRelays();
   void testJoinsRunningApp();
+  void testWaitsForAppNamespace();
   void testLaunchError();
   void testAppClosedRemotely();
   void testSendBeforeConnectFails();
@@ -1000,6 +1003,39 @@ void TestCast::testJoinsRunningApp()
   session.close(false);
   QTRY_VERIFY(receiver.received.contains(ConnectionNs + " CLOSE receiver-0"));
   QVERIFY(receiver.appRunning);
+}
+
+void TestCast::testWaitsForAppNamespace()
+{
+  FakeCastReceiver receiver;
+  receiver.appNamespaceReady = false;
+  QVERIFY(receiver.listen());
+
+  CastSession session(fakeDevice(receiver), AppId);
+  QSignalSpy connected(&session, &CastSession::connected);
+  session.start();
+
+  // The app is up and the transport gets its CONNECT, but the session is not
+  // reported connected until the app lists its namespace.
+  QTRY_VERIFY(receiver.received.contains(ConnectionNs + " CONNECT transport-1"));
+  auto statusRequests = [&receiver]() {
+    return receiver.received.count(ReceiverNs + " GET_STATUS receiver-0");
+  };
+  QTRY_VERIFY_WITH_TIMEOUT(statusRequests() >= 3, 5000);
+  QCOMPARE(connected.size(), 0);
+  QVERIFY(!session.isConnected());
+  QVERIFY(!session.sendToApp(compact(QJsonObject{{"command", "early"}})));
+  QCOMPARE(receiver.received.count(ConnectionNs + " CONNECT transport-1"), 1);
+
+  receiver.appNamespaceReady = true;
+  QVERIFY(connected.wait(5000));
+  QVERIFY(session.isConnected());
+
+  // Polling stops once connected.
+  const int requests = statusRequests();
+  QTest::qWait(1500);
+  QCOMPARE(statusRequests(), requests);
+  session.close(false);
 }
 
 void TestCast::testLaunchError()
