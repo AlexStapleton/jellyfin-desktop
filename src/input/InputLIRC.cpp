@@ -101,7 +101,8 @@ void InputLIRC::read(int handle)
       QString command = cmdList.at(2);
       QString remote = cmdList.at(3);
 
-      int repeatCount = repeat.toInt();
+      // lircd reports the repeat count as hexadecimal.
+      int repeatCount = repeat.toInt(nullptr, 16);
 
       qInfo() << "LIRC Got Key : " << command << ", repeat count:" << repeatCount
                   << ", from remote " << remote;
