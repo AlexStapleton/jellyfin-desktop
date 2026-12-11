@@ -22,6 +22,8 @@ const DiscoveryWaitMs = 2500;
 const DiscoveryQuietMs = 300;
 const DiscoveryWarmMs = 3000;
 const PairTimeoutMs = 45000;
+// How long after Identify a 'playbackstop' is read as the receiver's answer.
+const DeviceStateWaitMs = 10000;
 // Where the running session is remembered, so Desktop can rejoin it after a
 // restart (Chrome's sender does this with its auto-join policy).
 const SavedSessionKey = 'desktopCast.session';
@@ -112,6 +114,12 @@ class desktopCastPlayer {
         // Changes when a session starts or ends, so a delayed endSession()
         // does not close a session the user picked since.
         this._sessionGeneration = 0;
+        // Until this time a 'playbackstop' is the answer to Identify (see
+        // _identify()), not the end of playback.
+        this._deviceStateDeadline = 0;
+        // Item details fetched from the server when the receiver reports an
+        // item without them: { id, item }.
+        this._itemDetails = null;
 
         this._apiPromise = window.apiPromise.then((api) => {
             const cast = api.cast;
@@ -223,6 +231,15 @@ class desktopCastPlayer {
         }
     }
 
+    // Asks the receiver for its state. One that is playing answers with a
+    // 'playbackstop' message that carries the current item and position (the
+    // Jellyfin receiver reuses that type for it); _onMessage() reads that as
+    // the state to show, not as the end of playback.
+    _identify() {
+        this._deviceStateDeadline = Date.now() + DeviceStateWaitMs;
+        this._command('Identify');
+    }
+
     async _adoptSession(live) {
         console.info('[desktopCast] taking over the running cast session');
         this._discoveryStarted = true; // the native side has been discovering
@@ -261,7 +278,7 @@ class desktopCastPlayer {
         }
         if (this._state === 'connected') {
             this.lastPlayerData = null; // so the next report fires statechange
-            this._command('Identify');
+            this._identify();
             this._saveSession();
         }
     }
@@ -440,7 +457,7 @@ class desktopCastPlayer {
                 this.lastPlayerData = null; // so the next report fires statechange
             }
 
-            this._command('Identify');
+            this._identify();
 
             const pending = this._pending;
             const takeOver = this._autoActivate || (rejoining && this._activeBeforeLoss);
@@ -466,6 +483,8 @@ class desktopCastPlayer {
             this._autoActivate = false;
             this._activeBeforeLoss = false;
             this._sessionGeneration++;
+            this._deviceStateDeadline = 0;
+            this._itemDetails = null;
             this._forgetSession();
             if (this._pending) {
                 this._failPending(error || 'session ended');
@@ -513,10 +532,17 @@ class desktopCastPlayer {
                 this._toast(this._globalize.translate('MessageChromecastConnectionError'));
                 break;
             case 'playbackstart':
+                this._deviceStateDeadline = 0;
                 this._events.trigger(this, 'playbackstart', [this.getPlayerStateInternal(data)]);
                 this._playNextAfterEnded = true;
                 break;
             case 'playbackstop': {
+                if (Date.now() < this._deviceStateDeadline) {
+                    // The answer to Identify from a receiver that is playing.
+                    this._deviceStateDeadline = 0;
+                    this._onDeviceState(data);
+                    break;
+                }
                 const state = this.getPlayerStateInternal(data);
                 if (!this._playNextAfterEnded) {
                     state.nextItem = null;
@@ -534,6 +560,13 @@ class desktopCastPlayer {
                 break;
             }
             case 'playbackprogress':
+                if (data?.NowPlayingItem?.Id && !this.lastPlayerData?.NowPlayingItem) {
+                    // Playing an item this page has not seen start (the answer
+                    // to Identify was lost, or another sender started it).
+                    this._deviceStateDeadline = 0;
+                    this._onDeviceState(data);
+                    break;
+                }
                 this._events.trigger(this, 'timeupdate', [this.getPlayerStateInternal(data)]);
                 break;
             case 'playstatechange':
@@ -551,6 +584,71 @@ class desktopCastPlayer {
                 break;
             default:
                 break;
+        }
+    }
+
+    // The receiver's current playback, reported when this page joins a
+    // session that is already playing. Jellyfin Web learns of an item only
+    // from 'playbackstart': without it, the now playing bar and the remote
+    // control have no title and no controls.
+    _onDeviceState(data) {
+        if (!data?.NowPlayingItem?.Id) return;
+        const knownId = this.lastPlayerData?.NowPlayingItem?.Id;
+        const state = this.getPlayerStateInternal(data);
+        if (knownId === data.NowPlayingItem.Id) {
+            // Rejoined after a lost connection: still the same item.
+            this._events.trigger(this, 'timeupdate', [state]);
+            return;
+        }
+        this._events.trigger(this, 'playbackstart', [state]);
+        this._playNextAfterEnded = true;
+        this._fetchItemDetails(state.NowPlayingItem);
+    }
+
+    // Fills in the title and images when the receiver sent only the item id
+    // (it no longer had the item's details).
+    async _fetchItemDetails(nowPlaying) {
+        if (nowPlaying.Name || this._itemDetails?.id === nowPlaying.Id) return;
+        this._itemDetails = { id: nowPlaying.Id, item: null };
+        try {
+            const apiClient = (nowPlaying.ServerId && this._connections.getApiClient(nowPlaying.ServerId)) ||
+                this._connections.currentApiClient();
+            const item = await apiClient.getItem(apiClient.getCurrentUserId(), nowPlaying.Id);
+            if (this._itemDetails?.id !== nowPlaying.Id || !item) return;
+            this._itemDetails.item = item;
+            if (this.lastPlayerData?.NowPlayingItem?.Id === nowPlaying.Id) {
+                const state = this.getPlayerStateInternal();
+                this._events.trigger(this, 'statechange', [state]);
+            }
+        } catch (err) {
+            console.warn('[desktopCast] could not read the playing item', err);
+        }
+    }
+
+    _applyItemDetails(state) {
+        const nowPlaying = state?.NowPlayingItem;
+        const item = this._itemDetails?.item;
+        if (!nowPlaying || nowPlaying.Name || !item || this._itemDetails.id !== nowPlaying.Id) return;
+        for (const key of ['Name', 'ServerId', 'Type', 'MediaType', 'SeriesName', 'IndexNumber',
+            'IndexNumberEnd', 'ParentIndexNumber', 'ProductionYear', 'PremiereDate', 'Album',
+            'Artists', 'Chapters', 'RunTimeTicks']) {
+            if (nowPlaying[key] == null && item[key] != null) nowPlaying[key] = item[key];
+        }
+        if (!nowPlaying.MediaStreams?.length && item.MediaSources?.[0]?.MediaStreams) {
+            nowPlaying.MediaStreams = item.MediaSources[0].MediaStreams;
+        }
+        if (!nowPlaying.PrimaryImageTag) {
+            if (item.SeriesPrimaryImageTag) {
+                nowPlaying.PrimaryImageItemId = item.SeriesId;
+                nowPlaying.PrimaryImageTag = item.SeriesPrimaryImageTag;
+            } else if (item.ImageTags?.Primary) {
+                nowPlaying.PrimaryImageItemId = item.Id;
+                nowPlaying.PrimaryImageTag = item.ImageTags.Primary;
+            }
+        }
+        if (!nowPlaying.BackdropImageTag && item.BackdropImageTags?.length) {
+            nowPlaying.BackdropItemId = item.Id;
+            nowPlaying.BackdropImageTag = item.BackdropImageTags[0];
         }
     }
 
@@ -572,6 +670,7 @@ class desktopCastPlayer {
         data = data || this.lastPlayerData;
         this.lastPlayerData = data;
 
+        this._applyItemDetails(data);
         normalizeImages(data);
 
         if (triggerStateChange) {

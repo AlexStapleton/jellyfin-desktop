@@ -54,6 +54,17 @@ if(LINUX_DBUS)
   add_test(NAME test_mpris COMMAND test_mpris)
 endif()
 
+# The web-side Chromecast player (native/desktopCastPlayer.js), with stubbed
+# native and Jellyfin Web objects. Needs Node.js; skipped when it is missing.
+find_program(NODE_EXECUTABLE NAMES node nodejs)
+if(NODE_EXECUTABLE)
+  add_test(NAME test_cast_player_js
+    COMMAND ${NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/js/test_cast_player.js
+            ${CMAKE_SOURCE_DIR}/native/desktopCastPlayer.js)
+else()
+  message(STATUS "node not found; the test_cast_player_js test is not added")
+endif()
+
 # End-to-end smoke test: runs the app under Xvfb against tests/smoke/fake_server.py
 # and checks it connects to a saved server inside the app. Needs xvfb-run and
 # python3; skipped when either is missing.
