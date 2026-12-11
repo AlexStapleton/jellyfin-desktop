@@ -20,7 +20,6 @@ class inputPlugin {
         this.id = 'inputPlugin';
 
         this.durationCheckInterval = null;
-        this.positionUpdateInterval = null;
         this.attachedPlayer = null;
         this.playerHandlers = [];
         this.managerHandlers = [];
@@ -247,27 +246,12 @@ class inputPlugin {
                         checkDuration();
                         this.durationCheckInterval = setInterval(checkDuration, 1000);
 
+                        // Later positions (and seeks, also while paused) come from the
+                        // player's timeupdate events below.
                         const initialPos = playbackManager.currentTime();
                         if (initialPos !== undefined && initialPos !== null) {
                             api.player.notifyPosition(Math.floor(initialPos));
                         }
-
-                        if (this.positionUpdateInterval) {
-                            clearInterval(this.positionUpdateInterval);
-                        }
-                        this.positionUpdateInterval = setInterval(() => {
-                            const positionMs = playbackManager.currentTime();
-                            if (positionMs !== undefined && positionMs !== null) {
-                                const positionDiff = Math.abs(positionMs - lastReportedPosition);
-                                if (lastReportedPosition > 0 && positionDiff > 2000) {
-                                    api.player.notifyRateChange(0.0);
-                                    api.player.notifySeek(Math.floor(positionMs));
-                                } else {
-                                    api.player.notifyPosition(Math.floor(positionMs));
-                                }
-                                lastReportedPosition = positionMs;
-                            }
-                        }, 500);
                     });
 
                     on('pause', () => {
@@ -277,11 +261,6 @@ class inputPlugin {
                         if (this.durationCheckInterval) {
                             clearInterval(this.durationCheckInterval);
                             this.durationCheckInterval = null;
-                        }
-                        // The position doesn't move while paused; 'playing' restarts this.
-                        if (this.positionUpdateInterval) {
-                            clearInterval(this.positionUpdateInterval);
-                            this.positionUpdateInterval = null;
                         }
 
                         const currentPos = playbackManager.currentTime();
@@ -294,11 +273,6 @@ class inputPlugin {
                         if (this.durationCheckInterval) {
                             clearInterval(this.durationCheckInterval);
                             this.durationCheckInterval = null;
-                        }
-
-                        if (this.positionUpdateInterval) {
-                            clearInterval(this.positionUpdateInterval);
-                            this.positionUpdateInterval = null;
                         }
 
                         lastDuration = 0;
@@ -355,11 +329,6 @@ class inputPlugin {
         if (this.durationCheckInterval) {
             clearInterval(this.durationCheckInterval);
             this.durationCheckInterval = null;
-        }
-
-        if (this.positionUpdateInterval) {
-            clearInterval(this.positionUpdateInterval);
-            this.positionUpdateInterval = null;
         }
 
         this.detachPlayer();
