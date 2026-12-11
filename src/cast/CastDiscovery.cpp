@@ -2,6 +2,7 @@
 
 #include <QDebug>
 #include <QNetworkInterface>
+#include <QRandomGenerator>
 #include <QUdpSocket>
 #include <QtEndian>
 
@@ -11,6 +12,12 @@ namespace
 {
 const QHostAddress MdnsGroup(QStringLiteral("224.0.0.251"));
 constexpr quint16 MdnsPort = 5353;
+constexpr quint16 ClassIn = 1;
+constexpr quint16 UnicastResponseBit = 0x8000;
+constexpr quint16 FlagResponse = 0x8000;
+constexpr quint16 FlagTruncated = 0x0200;
+constexpr int HousekeepingMs = 1000;
+constexpr int InterfaceCheckEvery = 5; // housekeeping ticks
 
 enum RecordType : quint16
 {
@@ -66,7 +73,7 @@ bool readName(const QByteArray& packet, int& pos, QString& name)
 
 bool readU16(const QByteArray& packet, int pos, quint16& value)
 {
-  if (pos + 2 > packet.size())
+  if (pos < 0 || pos + 2 > packet.size())
     return false;
   value = qFromBigEndian<quint16>(packet.constData() + pos);
   return true;
@@ -74,17 +81,31 @@ bool readU16(const QByteArray& packet, int pos, quint16& value)
 
 bool readU32(const QByteArray& packet, int pos, quint32& value)
 {
-  if (pos + 4 > packet.size())
+  if (pos < 0 || pos + 4 > packet.size())
     return false;
   value = qFromBigEndian<quint32>(packet.constData() + pos);
   return true;
+}
+
+void appendU16(QByteArray& out, quint16 value)
+{
+  char buffer[2];
+  qToBigEndian(value, buffer);
+  out.append(buffer, 2);
+}
+
+void appendU32(QByteArray& out, quint32 value)
+{
+  char buffer[4];
+  qToBigEndian(value, buffer);
+  out.append(buffer, 4);
 }
 
 void appendName(QByteArray& out, const QString& name)
 {
   for (const QString& label : name.split('.', Qt::SkipEmptyParts))
   {
-    const QByteArray bytes = label.toUtf8();
+    const QByteArray bytes = label.toUtf8().left(63);
     out.append(char(bytes.size()));
     out.append(bytes);
   }
@@ -95,6 +116,35 @@ QString key(const QString& name)
 {
   return name.toLower();
 }
+
+QByteArray header(quint16 flags, quint16 questions, quint16 answers)
+{
+  QByteArray out;
+  appendU16(out, 0); // id: 0 in multicast queries
+  appendU16(out, flags);
+  appendU16(out, questions);
+  appendU16(out, answers);
+  appendU16(out, 0);
+  appendU16(out, 0);
+  return out;
+}
+
+// A PTR known answer. The service name is written in full, so each record
+// stands alone in any packet of a multipacket query.
+QByteArray knownAnswerRecord(const MdnsCastCache::KnownAnswer& answer)
+{
+  QByteArray rdata;
+  appendName(rdata, answer.instance);
+
+  QByteArray record;
+  appendName(record, MdnsCastCache::ServiceName);
+  appendU16(record, TypePtr);
+  appendU16(record, ClassIn);
+  appendU32(record, answer.remainingTtl);
+  appendU16(record, quint16(rdata.size()));
+  record.append(rdata);
+  return record;
+}
 }
 
 const QString MdnsCastCache::ServiceName = QStringLiteral("_googlecast._tcp.local");
@@ -102,27 +152,78 @@ const QString MdnsCastCache::ServiceName = QStringLiteral("_googlecast._tcp.loca
 /////////////////////////////////////////////////////////////////////////////////////////
 QByteArray MdnsCastCache::buildQuery(bool unicastResponse)
 {
-  QByteArray packet(12, '\0');
-  qToBigEndian<quint16>(1, packet.data() + 4); // one question
-  appendName(packet, ServiceName);
-  QByteArray tail(4, '\0');
-  qToBigEndian<quint16>(TypePtr, tail.data());
-  qToBigEndian<quint16>(unicastResponse ? 0x8001 : 0x0001, tail.data() + 2);
-  packet.append(tail);
-  return packet;
+  return buildQueries(unicastResponse, {}).first();
 }
 
 /////////////////////////////////////////////////////////////////////////////////////////
-bool MdnsCastCache::ingest(const QByteArray& packet, const QDateTime& now)
+QList<QByteArray> MdnsCastCache::buildQueries(bool unicastResponse, const QList<KnownAnswer>& known, int maxSize)
+{
+  QByteArray question;
+  appendName(question, ServiceName);
+  appendU16(question, TypePtr);
+  appendU16(question, unicastResponse ? quint16(UnicastResponseBit | ClassIn) : ClassIn);
+
+  // RFC 6762 section 7.2: the first packet carries the question; any further
+  // packets carry only known answers. All but the last have the TC bit.
+  QList<QByteArray> bodies{question};
+  QList<int> answerCounts{0};
+  const int headerSize = 12;
+  for (const KnownAnswer& answer : known)
+  {
+    const QByteArray record = knownAnswerRecord(answer);
+    if (headerSize + bodies.last().size() + record.size() > maxSize && answerCounts.last() > 0)
+    {
+      bodies << QByteArray();
+      answerCounts << 0;
+    }
+    bodies.last().append(record);
+    answerCounts.last()++;
+  }
+
+  QList<QByteArray> packets;
+  for (int i = 0; i < bodies.size(); i++)
+  {
+    const bool last = i == bodies.size() - 1;
+    packets << header(last ? 0 : FlagTruncated, i == 0 ? 1 : 0, quint16(answerCounts[i])) + bodies[i];
+  }
+  return packets;
+}
+
+/////////////////////////////////////////////////////////////////////////////////////////
+MdnsCastCache::Record MdnsCastCache::makeRecord(const QDateTime& now, quint32 ttl, bool legacy, double jitter)
+{
+  Record record;
+  record.received = now;
+  if (ttl == 0)
+  {
+    // RFC 6762 section 10.1: keep a goodbye for one second, then delete.
+    record.ttl = 1;
+    record.goodbye = true;
+  }
+  else
+  {
+    record.ttl = legacy ? std::max(ttl, LegacyMinimumTtl) : ttl;
+    record.jitter = jitter;
+  }
+  return record;
+}
+
+/////////////////////////////////////////////////////////////////////////////////////////
+bool MdnsCastCache::ingest(const QByteArray& packet, const QDateTime& now, bool legacy)
 {
   quint16 flags, questions, answers, authorities, additionals;
   if (!readU16(packet, 2, flags) || !readU16(packet, 4, questions) || !readU16(packet, 6, answers) ||
       !readU16(packet, 8, authorities) || !readU16(packet, 10, additionals))
     return false;
 
-  // Only responses carry records we can use.
-  if (!(flags & 0x8000))
+  // Only responses carry records we can use. RFC 6762 section 7.1: records
+  // in other hosts' queries must not be cached.
+  if (!(flags & FlagResponse))
     return true;
+
+  // One random offset for the whole packet: a receiver's records arrive
+  // together, and one query refreshes them all.
+  const double jitter = QRandomGenerator::global()->bounded(0.02);
 
   int pos = 12;
   for (int i = 0; i < questions; i++)
@@ -149,9 +250,11 @@ bool MdnsCastCache::ingest(const QByteArray& packet, const QDateTime& now)
     const int dataEnd = pos + rdLength;
     pos = dataEnd;
 
-    if ((rrClass & 0x7fff) != 1)
+    // The top bit is the cache-flush bit (section 10.2). Each name holds one
+    // record of each type here, so a new record always replaces the old one.
+    if ((rrClass & 0x7fff) != ClassIn)
       continue;
-    const QDateTime expires = now.addSecs(qint64(ttl));
+    const Record base = makeRecord(now, ttl, legacy, jitter);
 
     switch (type)
     {
@@ -163,10 +266,7 @@ bool MdnsCastCache::ingest(const QByteArray& packet, const QDateTime& now)
         QString instance;
         if (!readName(packet, cursor, instance))
           return false;
-        if (ttl == 0)
-          m_instances.remove(key(instance));
-        else
-          m_instances.insert(key(instance), expires);
+        m_instances.insert(key(instance), base);
         break;
       }
       case TypeSrv:
@@ -178,16 +278,17 @@ bool MdnsCastCache::ingest(const QByteArray& packet, const QDateTime& now)
         QString target;
         if (!readName(packet, cursor, target))
           return false;
-        if (ttl == 0)
-          m_srv.remove(key(name));
-        else
-          m_srv.insert(key(name), Srv{target, port, expires});
+        Srv srv;
+        static_cast<Record&>(srv) = base;
+        srv.target = target;
+        srv.port = port;
+        m_srv.insert(key(name), srv);
         break;
       }
       case TypeTxt:
       {
         Txt txt;
-        txt.expires = expires;
+        static_cast<Record&>(txt) = base;
         int cursor = dataStart;
         while (cursor < dataEnd)
         {
@@ -200,10 +301,7 @@ bool MdnsCastCache::ingest(const QByteArray& packet, const QDateTime& now)
             txt.values.insert(entry.left(eq).toLower(), entry.mid(eq + 1));
           cursor += 1 + length;
         }
-        if (ttl == 0)
-          m_txt.remove(key(name));
-        else
-          m_txt.insert(key(name), txt);
+        m_txt.insert(key(name), txt);
         break;
       }
       case TypeA:
@@ -211,10 +309,10 @@ bool MdnsCastCache::ingest(const QByteArray& packet, const QDateTime& now)
         quint32 ipv4;
         if (rdLength != 4 || !readU32(packet, dataStart, ipv4))
           return false;
-        if (ttl == 0)
-          m_addresses.remove(key(name));
-        else
-          m_addresses.insert(key(name), Address{QHostAddress(ipv4), expires});
+        Address address;
+        static_cast<Record&>(address) = base;
+        address.address = QHostAddress(ipv4);
+        m_addresses.insert(key(name), address);
         break;
       }
       default:
@@ -230,18 +328,20 @@ QList<CastDevice> MdnsCastCache::devices() const
   QList<CastDevice> result;
   for (auto it = m_instances.cbegin(); it != m_instances.cend(); ++it)
   {
+    if (it->goodbye)
+      continue;
     const auto srv = m_srv.constFind(it.key());
-    if (srv == m_srv.cend() || srv->port == 0)
+    if (srv == m_srv.cend() || srv->goodbye || srv->port == 0)
       continue;
     const auto address = m_addresses.constFind(key(srv->target));
-    if (address == m_addresses.cend())
+    if (address == m_addresses.cend() || address->goodbye)
       continue;
 
     CastDevice device;
     device.address = address->address;
     device.port = srv->port;
     const auto txt = m_txt.constFind(it.key());
-    if (txt != m_txt.cend())
+    if (txt != m_txt.cend() && !txt->goodbye)
     {
       device.id = txt->values.value("id");
       device.name = txt->values.value("fn");
@@ -263,27 +363,146 @@ QList<CastDevice> MdnsCastCache::devices() const
 /////////////////////////////////////////////////////////////////////////////////////////
 void MdnsCastCache::expire(const QDateTime& now)
 {
-  for (auto it = m_instances.begin(); it != m_instances.end();)
-    it = it.value() <= now ? m_instances.erase(it) : std::next(it);
-  for (auto it = m_srv.begin(); it != m_srv.end();)
-    it = it->expires <= now ? m_srv.erase(it) : std::next(it);
-  for (auto it = m_txt.begin(); it != m_txt.end();)
-    it = it->expires <= now ? m_txt.erase(it) : std::next(it);
-  for (auto it = m_addresses.begin(); it != m_addresses.end();)
-    it = it->expires <= now ? m_addresses.erase(it) : std::next(it);
+  auto drop = [&now](auto& map) {
+    for (auto it = map.begin(); it != map.end();)
+      it = it->expires() <= now ? map.erase(it) : std::next(it);
+  };
+  drop(m_instances);
+  drop(m_srv);
+  drop(m_txt);
+  drop(m_addresses);
+}
+
+/////////////////////////////////////////////////////////////////////////////////////////
+QList<MdnsCastCache::KnownAnswer> MdnsCastCache::knownAnswers(const QDateTime& now) const
+{
+  // RFC 6762 section 7.1: list only records with more than half their TTL
+  // left, so responders still refresh the ones about to expire.
+  QList<KnownAnswer> result;
+  for (auto it = m_instances.cbegin(); it != m_instances.cend(); ++it)
+  {
+    if (it->goodbye)
+      continue;
+    const qint64 remaining = now.secsTo(it->expires());
+    if (remaining * 2 > qint64(it->ttl))
+      result << KnownAnswer{it.key(), quint32(remaining)};
+  }
+  std::sort(result.begin(), result.end(),
+            [](const KnownAnswer& a, const KnownAnswer& b) { return a.instance < b.instance; });
+  return result;
+}
+
+/////////////////////////////////////////////////////////////////////////////////////////
+QList<const MdnsCastCache::Record*> MdnsCastCache::allRecords() const
+{
+  QList<const Record*> records;
+  for (const Record& record : m_instances)
+    records << &record;
+  for (const Srv& record : m_srv)
+    records << &record;
+  for (const Txt& record : m_txt)
+    records << &record;
+  for (const Address& record : m_addresses)
+    records << &record;
+  return records;
+}
+
+/////////////////////////////////////////////////////////////////////////////////////////
+QDateTime MdnsCastCache::nextRefresh(const QDateTime& lastQuery) const
+{
+  // RFC 6762 section 5.2: query at 80, 85, 90 and 95 % of a record's
+  // lifetime, each plus a random 0-2 %, until an answer renews it.
+  static constexpr double Points[] = {0.80, 0.85, 0.90, 0.95};
+  QDateTime earliest;
+  for (const Record* record : allRecords())
+  {
+    if (record->goodbye)
+      continue;
+    for (double point : Points)
+    {
+      const QDateTime due = record->received.addMSecs(qint64((point + record->jitter) * record->ttl * 1000));
+      if (lastQuery.isValid() && due <= lastQuery)
+        continue;
+      if (!earliest.isValid() || due < earliest)
+        earliest = due;
+      break;
+    }
+  }
+  return earliest;
+}
+
+/////////////////////////////////////////////////////////////////////////////////////////
+bool MdnsCastCache::coversOurQuery(const QByteArray& packet, const QDateTime& now) const
+{
+  quint16 flags, questions, answers;
+  if (!readU16(packet, 2, flags) || !readU16(packet, 4, questions) || !readU16(packet, 6, answers))
+    return false;
+  if ((flags & FlagResponse) || questions == 0)
+    return false;
+
+  // RFC 6762 section 7.3: another host asked the same QM question.
+  bool asksForCast = false;
+  int pos = 12;
+  for (int i = 0; i < questions; i++)
+  {
+    QString name;
+    quint16 type, qclass;
+    if (!readName(packet, pos, name) || !readU16(packet, pos, type) || !readU16(packet, pos + 2, qclass))
+      return false;
+    pos += 4;
+    if (key(name) == key(ServiceName) && type == TypePtr && qclass == ClassIn)
+      asksForCast = true;
+  }
+  if (!asksForCast)
+    return false;
+
+  // Its known answers must all be ones we would list too: an answer we do
+  // not know would be suppressed by the responder, and we would miss it.
+  QSet<QString> listed;
+  for (int i = 0; i < answers; i++)
+  {
+    QString name;
+    quint16 type, rdLength;
+    if (!readName(packet, pos, name) || !readU16(packet, pos, type) || !readU16(packet, pos + 8, rdLength))
+      return false;
+    pos += 10;
+    if (pos + rdLength > packet.size())
+      return false;
+    if (type == TypePtr && key(name) == key(ServiceName))
+    {
+      int cursor = pos;
+      QString instance;
+      if (readName(packet, cursor, instance))
+        listed.insert(key(instance));
+    }
+    pos += rdLength;
+  }
+
+  // A query whose answers continue in further packets is not judged here.
+  if (flags & FlagTruncated)
+    return false;
+
+  QSet<QString> ours;
+  for (const KnownAnswer& answer : knownAnswers(now))
+    ours.insert(answer.instance);
+  for (const QString& instance : listed)
+  {
+    if (!ours.contains(instance))
+      return false;
+  }
+  return true;
 }
 
 /////////////////////////////////////////////////////////////////////////////////////////
 CastDiscovery::CastDiscovery(QObject* parent) : QObject(parent)
 {
-  connect(&m_queryTimer, &QTimer::timeout, this, [this]() {
-    sendQuery();
-    // A short burst finds devices quickly, then query occasionally.
-    m_burst++;
-    m_queryTimer.setInterval(m_burst < 3 ? 1000 * m_burst : 30000);
-  });
-  m_expireTimer.setInterval(10000);
-  connect(&m_expireTimer, &QTimer::timeout, this, [this]() {
+  m_queryTimer.setSingleShot(true);
+  connect(&m_queryTimer, &QTimer::timeout, this, &CastDiscovery::onTimer);
+
+  m_housekeeping.setInterval(HousekeepingMs);
+  connect(&m_housekeeping, &QTimer::timeout, this, [this]() {
+    if (++m_ticks % InterfaceCheckEvery == 0)
+      checkInterfaces();
     m_cache.expire();
     publishIfChanged();
   });
@@ -302,10 +521,8 @@ void CastDiscovery::start()
     return;
   m_running = true;
   openSockets();
-  m_burst = 0;
-  sendQuery();
-  m_queryTimer.start(1000);
-  m_expireTimer.start();
+  m_housekeeping.start();
+  startRound();
 }
 
 /////////////////////////////////////////////////////////////////////////////////////////
@@ -313,7 +530,7 @@ void CastDiscovery::stop()
 {
   m_running = false;
   m_queryTimer.stop();
-  m_expireTimer.stop();
+  m_housekeeping.stop();
   closeSockets();
 }
 
@@ -325,7 +542,7 @@ void CastDiscovery::refresh()
     start();
     return;
   }
-  sendQuery();
+  startRound();
 }
 
 /////////////////////////////////////////////////////////////////////////////////////////
@@ -340,61 +557,60 @@ std::optional<CastDevice> CastDiscovery::device(const QString& id) const
 }
 
 /////////////////////////////////////////////////////////////////////////////////////////
-void CastDiscovery::openSockets()
+void CastDiscovery::ingestForTesting(const QByteArray& packet)
 {
-  // Listen on the mDNS port for multicast answers. Other mDNS software usually
-  // holds the port too, so share it.
-  auto* multicast = new QUdpSocket(this);
-  if (multicast->bind(QHostAddress::AnyIPv4, MdnsPort, QUdpSocket::ShareAddress | QUdpSocket::ReuseAddressHint))
-  {
-    bool joined = false;
-    for (const QNetworkInterface& iface : QNetworkInterface::allInterfaces())
-    {
-      const auto flags = iface.flags();
-      if ((flags & QNetworkInterface::IsUp) && (flags & QNetworkInterface::IsRunning) &&
-          (flags & QNetworkInterface::CanMulticast) && !(flags & QNetworkInterface::IsLoopBack))
-        joined = multicast->joinMulticastGroup(MdnsGroup, iface) || joined;
-    }
-    if (!joined)
-      joined = multicast->joinMulticastGroup(MdnsGroup);
-    if (joined)
-      m_sockets << multicast;
-    else
-    {
-      qWarning() << "Cast discovery: could not join the mDNS group";
-      delete multicast;
-    }
-  }
-  else
-  {
-    qInfo() << "Cast discovery: mDNS port unavailable:" << multicast->errorString();
-    delete multicast;
-  }
-
-  // Also query from a private port. Responders answer such queries directly,
-  // which works even when the mDNS port is held exclusively.
-  auto* unicast = new QUdpSocket(this);
-  if (unicast->bind(QHostAddress::AnyIPv4, 0))
-    m_sockets << unicast;
-  else
-    delete unicast;
-
-  for (QUdpSocket* socket : m_sockets)
-    connect(socket, &QUdpSocket::readyRead, this, [this, socket]() { readPending(socket); });
-
-  if (m_sockets.isEmpty())
-    qWarning() << "Cast discovery: no usable sockets";
+  if (m_cache.ingest(packet))
+    publishIfChanged();
 }
 
 /////////////////////////////////////////////////////////////////////////////////////////
-void CastDiscovery::closeSockets()
+void CastDiscovery::startRound()
 {
-  qDeleteAll(m_sockets);
-  m_sockets.clear();
+  // RFC 6762 section 5.2: delay the first query of a series by 20-120 ms,
+  // then wait at least 1 s and double the interval each time.
+  m_firstOfRound = true;
+  m_intervalMs = FirstIntervalMs;
+  m_nextContinuous = QDateTime::currentDateTimeUtc().addMSecs(20 + QRandomGenerator::global()->bounded(101));
+  schedule();
 }
 
 /////////////////////////////////////////////////////////////////////////////////////////
-void CastDiscovery::sendQuery()
+void CastDiscovery::schedule()
+{
+  if (!m_running)
+    return;
+  QDateTime next = m_nextContinuous;
+  const QDateTime refresh = m_cache.nextRefresh(m_lastQuery);
+  if (refresh.isValid() && (!next.isValid() || refresh < next))
+    next = refresh;
+  if (!next.isValid())
+    return;
+  const qint64 wait = std::max<qint64>(0, QDateTime::currentDateTimeUtc().msecsTo(next));
+  m_queryTimer.start(int(std::min<qint64>(wait, MaxIntervalMs)));
+}
+
+/////////////////////////////////////////////////////////////////////////////////////////
+void CastDiscovery::onTimer()
+{
+  const QDateTime now = QDateTime::currentDateTimeUtc();
+  if (m_nextContinuous.isValid() && m_nextContinuous <= now)
+  {
+    sendQuery(m_firstOfRound);
+    m_firstOfRound = false;
+    m_nextContinuous = now.addMSecs(m_intervalMs);
+    m_intervalMs = std::min<qint64>(m_intervalMs * 2, MaxIntervalMs);
+  }
+  else
+  {
+    const QDateTime refresh = m_cache.nextRefresh(m_lastQuery);
+    if (refresh.isValid() && refresh <= now)
+      sendQuery(false); // cache maintenance, outside the backoff series
+  }
+  schedule();
+}
+
+/////////////////////////////////////////////////////////////////////////////////////////
+QList<QNetworkInterface> CastDiscovery::multicastInterfaces() const
 {
   QList<QNetworkInterface> interfaces;
   for (const QNetworkInterface& iface : QNetworkInterface::allInterfaces())
@@ -404,39 +620,178 @@ void CastDiscovery::sendQuery()
         (flags & QNetworkInterface::CanMulticast) && !(flags & QNetworkInterface::IsLoopBack))
       interfaces << iface;
   }
+  return interfaces;
+}
 
-  for (QUdpSocket* socket : m_sockets)
+/////////////////////////////////////////////////////////////////////////////////////////
+void CastDiscovery::openSockets()
+{
+  m_localAddresses.clear();
+  QStringList signature;
+  const QList<QNetworkInterface> interfaces = multicastInterfaces();
+  for (const QNetworkInterface& iface : interfaces)
   {
-    // Queries from the mDNS port get multicast answers. Queries from the
-    // private port are legacy queries, which responders answer directly.
-    const QByteArray query = MdnsCastCache::buildQuery(false);
+    for (const QNetworkAddressEntry& entry : iface.addressEntries())
+    {
+      if (entry.ip().protocol() == QAbstractSocket::IPv4Protocol)
+      {
+        m_localAddresses.insert(entry.ip());
+        signature << iface.name() + '=' + entry.ip().toString();
+      }
+    }
+  }
+  signature.sort();
+  m_interfaceSignature = signature.join(',');
+
+  // Port 5353 makes us a full querier (RFC 6762 section 5.2). Other mDNS
+  // software usually holds the port too, so share it.
+  auto* mdns = new QUdpSocket(this);
+  if (mdns->bind(QHostAddress::AnyIPv4, MdnsPort, QUdpSocket::ShareAddress | QUdpSocket::ReuseAddressHint))
+  {
+    bool joined = false;
+    for (const QNetworkInterface& iface : interfaces)
+      joined = mdns->joinMulticastGroup(MdnsGroup, iface) || joined;
+    if (!joined)
+      joined = mdns->joinMulticastGroup(MdnsGroup);
+    if (joined)
+      m_mdnsSocket = mdns;
+    else
+    {
+      qWarning() << "Cast discovery: could not join the mDNS group";
+      delete mdns;
+    }
+  }
+  else
+  {
+    qInfo() << "Cast discovery: mDNS port unavailable, using one-shot queries only:" << mdns->errorString();
+    delete mdns;
+  }
+
+  // A private port for one-shot queries (section 5.1). Responders answer
+  // them directly (section 6.7), which works even when port 5353 is held
+  // exclusively by other software.
+  auto* oneShot = new QUdpSocket(this);
+  if (oneShot->bind(QHostAddress::AnyIPv4, 0))
+    m_oneShotSocket = oneShot;
+  else
+    delete oneShot;
+
+  for (QUdpSocket* socket : {m_mdnsSocket, m_oneShotSocket})
+  {
+    if (socket)
+      connect(socket, &QUdpSocket::readyRead, this, [this, socket]() { readPending(socket); });
+  }
+
+  if (!m_mdnsSocket && !m_oneShotSocket)
+    qWarning() << "Cast discovery: no usable sockets";
+}
+
+/////////////////////////////////////////////////////////////////////////////////////////
+void CastDiscovery::closeSockets()
+{
+  delete m_mdnsSocket;
+  m_mdnsSocket = nullptr;
+  delete m_oneShotSocket;
+  m_oneShotSocket = nullptr;
+}
+
+/////////////////////////////////////////////////////////////////////////////////////////
+void CastDiscovery::checkInterfaces()
+{
+  QStringList signature;
+  for (const QNetworkInterface& iface : multicastInterfaces())
+  {
+    for (const QNetworkAddressEntry& entry : iface.addressEntries())
+    {
+      if (entry.ip().protocol() == QAbstractSocket::IPv4Protocol)
+        signature << iface.name() + '=' + entry.ip().toString();
+    }
+  }
+  signature.sort();
+  if (signature.join(',') == m_interfaceSignature)
+    return;
+
+  // A network came up, went away or changed address: rejoin the group on the
+  // new interfaces and start a new round (section 5.4 "interface activation").
+  qInfo() << "Cast discovery: network interfaces changed, searching again";
+  closeSockets();
+  openSockets();
+  startRound();
+}
+
+/////////////////////////////////////////////////////////////////////////////////////////
+void CastDiscovery::sendQuery(bool firstOfRound)
+{
+  const QDateTime now = QDateTime::currentDateTimeUtc();
+  m_lastQuery = now;
+  const QList<QNetworkInterface> interfaces = multicastInterfaces();
+
+  auto sendAll = [&interfaces](QUdpSocket* socket, const QList<QByteArray>& packets) {
+    // Packets of one multipacket query go out back to back (section 7.2).
     if (interfaces.isEmpty())
     {
-      socket->writeDatagram(query, MdnsGroup, MdnsPort);
-      continue;
+      for (const QByteArray& packet : packets)
+        socket->writeDatagram(packet, MdnsGroup, MdnsPort);
+      return;
     }
     for (const QNetworkInterface& iface : interfaces)
     {
       socket->setMulticastInterface(iface);
-      socket->writeDatagram(query, MdnsGroup, MdnsPort);
+      for (const QByteArray& packet : packets)
+        socket->writeDatagram(packet, MdnsGroup, MdnsPort);
     }
+  };
+
+  if (m_mdnsSocket)
+  {
+    // QU on the first query of a round (section 5.4), never on retransmissions.
+    sendAll(m_mdnsSocket, MdnsCastCache::buildQueries(firstOfRound, m_cache.knownAnswers(now)));
   }
+
+  // One-shot query from the private port: at the start of each round, and on
+  // every query when port 5353 is unavailable. Responders answer it directly
+  // and ignore known answers in it, so send the bare question.
+  if (m_oneShotSocket && (firstOfRound || !m_mdnsSocket))
+    sendAll(m_oneShotSocket, {MdnsCastCache::buildQuery(false)});
 }
 
 /////////////////////////////////////////////////////////////////////////////////////////
 void CastDiscovery::readPending(QUdpSocket* socket)
 {
   bool changed = false;
+  bool covered = false;
+  const QDateTime now = QDateTime::currentDateTimeUtc();
+  const bool legacy = socket == m_oneShotSocket;
   while (socket->hasPendingDatagrams())
   {
     QByteArray packet;
     packet.resize(int(socket->pendingDatagramSize()));
-    if (socket->readDatagram(packet.data(), packet.size()) < 0)
+    QHostAddress sender;
+    quint16 senderPort = 0;
+    if (socket->readDatagram(packet.data(), packet.size(), &sender, &senderPort) < 0)
       continue;
-    changed = m_cache.ingest(packet) || changed;
+
+    // Another host's query that covers ours counts as our own query (section
+    // 7.3). Our own queries loop back to us and are not counted.
+    if (!legacy && !m_localAddresses.contains(sender) && m_cache.coversOurQuery(packet, now))
+      covered = true;
+
+    changed = m_cache.ingest(packet, now, legacy) || changed;
   }
+
+  if (covered && m_nextContinuous.isValid() && !m_firstOfRound)
+  {
+    m_nextContinuous = now.addMSecs(m_intervalMs);
+    m_intervalMs = std::min<qint64>(m_intervalMs * 2, MaxIntervalMs);
+    m_lastQuery = now;
+    schedule();
+  }
+
   if (changed)
+  {
     publishIfChanged();
+    schedule(); // new records bring new refresh points
+  }
 }
 
 /////////////////////////////////////////////////////////////////////////////////////////

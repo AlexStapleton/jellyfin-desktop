@@ -1,7 +1,9 @@
 #ifndef CASTCOMPONENT_H
 #define CASTCOMPONENT_H
 
+#include <QDateTime>
 #include <QPointer>
+#include <QTimer>
 #include <QVariantList>
 
 #include "ComponentManager.h"
@@ -22,7 +24,8 @@ public:
   const char* componentName() override { return "cast"; }
   bool componentInitialize() override;
 
-  // Discovery runs only while the web client wants targets.
+  // Discovery starts when the web client first asks for targets, and then
+  // keeps running for the life of the app.
   Q_INVOKABLE void startDiscovery();
   Q_INVOKABLE void stopDiscovery();
   Q_INVOKABLE void refresh();
@@ -33,6 +36,12 @@ public:
   // an invalid app id.
   Q_INVOKABLE bool connectDevice(const QString& deviceId, const QString& appId);
 
+  // Rejoins a receiver app session that is still running, for example one
+  // started before Desktop restarted. Never launches the app. Waits up to
+  // ResumeWaitMs for the device to be found. Returns false for an invalid app
+  // id or when a session is already active.
+  Q_INVOKABLE bool resumeSession(const QString& deviceId, const QString& appId, const QString& sessionId);
+
   // Sends a JSON object to the receiver app on urn:x-cast:com.connectsdk.
   Q_INVOKABLE bool sendMessage(const QString& json);
 
@@ -42,10 +51,18 @@ public:
   // Ends the session; with `stopApp` the receiver app is closed too.
   Q_INVOKABLE void endSession(bool stopApp);
 
-  // {state, deviceId, deviceName}; state is idle, connecting or connected.
+  // {state, deviceId, deviceName, appId, sessionId}; state is idle,
+  // connecting, connected or reconnecting. While reconnecting, messages are
+  // not sent; the state returns to connected, or to idle with an error.
   Q_INVOKABLE QVariantMap sessionState() const;
 
   static bool isValidAppId(const QString& appId);
+
+  CastDiscovery& discovery() { return m_discovery; }
+
+  static constexpr int ResumeWaitMs = 30000;
+  static constexpr int ReconnectGiveUpMs = 10 * 60 * 1000;
+  static constexpr int ReconnectMaxDelayMs = 30000;
 
 Q_SIGNALS:
   void devicesChanged(const QVariantList& devices);
@@ -57,10 +74,31 @@ Q_SIGNALS:
 private:
   CastComponent(QObject* parent = nullptr);
   void setState(const QString& state, const QString& error = QString());
+  CastSession* startSession(const CastDevice& device, const QString& appId, bool joinOnly,
+                            const QString& sessionId);
+  void dropSession();
+  void onSessionEnded(CastSession* session, const QString& error);
+  void scheduleReconnect();
+  void tryReconnect();
+  void stopReconnecting();
+
+  // The session being kept or rejoined.
+  struct Target
+  {
+    QString deviceId;
+    QString deviceName;
+    QString appId;
+    QString sessionId;
+  };
 
   CastDiscovery m_discovery;
   QPointer<CastSession> m_session;
   QString m_state = QStringLiteral("idle");
+  Target m_target;
+  QTimer m_reconnectTimer;
+  QDateTime m_reconnectDeadline;
+  int m_reconnectDelayMs = 0;
+  bool m_resuming = false;  // resumeSession(): quiet failure, no retries
 };
 
 #endif // CASTCOMPONENT_H

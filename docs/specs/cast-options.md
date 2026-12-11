@@ -49,16 +49,19 @@ Desktop now implements the sender itself, because Qt WebEngine cannot provide `c
 
 | Layer | File | Responsibility |
 | --- | --- | --- |
-| Discovery | [CastDiscovery.cpp](../../src/cast/CastDiscovery.cpp) | mDNS `PTR` query for `_googlecast._tcp.local` on every up, multicast-capable IPv4 interface, plus a unicast-response socket for hosts where port 5353 is already taken. Reads `SRV`, `TXT` (`id`, `fn`, `md`) and `A` records, honors TTLs and goodbye packets. Queries at start, then every 30 seconds while running. |
-| Channel | [CastMessage.cpp](../../src/cast/CastMessage.cpp), [CastSession.cpp](../../src/cast/CastSession.cpp) | TLS to the device without certificate verification (Cast devices use Google's device CA; every sender does this). Length-prefixed protobuf frames, capped at 64 KiB. `CONNECT` with PyChromecast's sender description, the one that launched on Den TV. `PING` every 5 s, session ends after 30 s of silence. Joins the app if it is already running, else sends one `LAUNCH`. Ends on `LAUNCH_ERROR`, `CLOSE`, the app disappearing, or a new transport (another sender relaunched it). 30 s start timeout. |
-| Bridge | [CastComponent.cpp](../../src/cast/CastComponent.cpp) | Exported as `window.api.cast`. See the [bridge inventory](bridge-inventory.md). |
+| Discovery | [CastDiscovery.cpp](../../src/cast/CastDiscovery.cpp) | A continuous mDNS querier (RFC 6762) for `_googlecast._tcp.local` on every up, multicast-capable IPv4 interface. It listens all the time and queries after a random 20–120 ms, then at 1, 2, 4… s up to 60 min, listing known answers, and refreshes each record at 80–95 % of its TTL. Opening the cast menu or a network change starts a new round. A private-port one-shot query at the start of each round covers hosts where port 5353 is taken. Reads `SRV`, `TXT` (`id`, `fn`, `md`) and `A` records, honors TTLs and goodbye packets. |
+| Channel | [CastMessage.cpp](../../src/cast/CastMessage.cpp), [CastSession.cpp](../../src/cast/CastSession.cpp) | TLS to the device without certificate verification (Cast devices use Google's device CA; every sender does this). Length-prefixed protobuf frames, capped at 64 KiB. `CONNECT` with PyChromecast's sender description, the one that launched on Den TV. `PING` every 5 s, session ends after 30 s of silence. Joins the app if it is already running, else sends one `LAUNCH`. Ends on `LAUNCH_ERROR`, `CLOSE`, the app disappearing, or a new transport (another sender relaunched it). 30 s start timeout. A rejoin session never launches: it joins only the same `sessionId`. |
+| Bridge | [CastComponent.cpp](../../src/cast/CastComponent.cpp) | Exported as `window.api.cast`. Rejoins the session after a lost connection, and on request after a restart. See the [bridge inventory](bridge-inventory.md). |
 | Web player | [desktopCastPlayer.js](../../native/desktopCastPlayer.js) | A Jellyfin Web media player named `Chromecast` (Web's own is `Google Cast`, so both load). Each discovered receiver is a **Play On** target. Messages, item stubs, commands, and receiver events follow [Web's chromecastPlayer](https://github.com/jellyfin/jellyfin-web/blob/master/src/plugins/chromecastPlayer/plugin.js). |
 
 **Decisions**
 
 - **Receiver app:** the signed-in user's `CastReceiverId` setting, the same one Web uses; `F007D354` (Stable) if the server does not provide it. The bridge only accepts eight hexadecimal digits.
 - **What the page can do:** list discovered devices (id, name, model; no addresses), connect to a discovered id, send a JSON object on `urn:x-cast:com.connectsdk`, set receiver volume or mute, and end the session. It cannot choose a host, port, or namespace.
-- **Discovery starts on first use** of the **Play On** menu, not at launch, so the Windows firewall prompt for mDNS appears when the user is trying to cast. The first menu open waits up to 2.5 s for a receiver to answer.
+- **Discovery starts on first use** of the **Play On** menu, not at launch, so the Windows firewall prompt for mDNS appears when the user is trying to cast. The first menu open waits up to 2.5 s for a receiver to answer. It also starts at launch when there is a session to rejoin. **Once started, it never stops** while Desktop runs: it keeps listening, so receivers that start up later are found from their own announcements, and known receivers are refreshed before they expire. Queries back off to once an hour, as RFC 6762 requires; each menu open and each network change starts again at 1 s.
+- **Answers to the one-shot query** carry TTLs of at most 10 s (RFC 6762 §6.7). Desktop keeps them for at least 120 s and refreshes them like other records, so a TV seen only that way does not drop out of the list. When port 5353 is unavailable, every query is a one-shot query.
+- **Reconnect after a lost connection.** A dropped connection, socket error or 30 s of silence leaves the TV app running, so Desktop rejoins the same session. State `reconnecting`, attempts at 1, 2, 4… s up to 30 s apart, give up after 10 minutes. Meanwhile the Chromecast player stays active and keeps its playback state. Desktop does not rejoin when the app closed, another sender replaced the session, or the user disconnected; in that case the player returns to local playback with a toast.
+- **Rejoin after a restart.** The connected session (device id, receiver app, session id, server) is saved in the page's local storage, so it is kept per Desktop profile. At launch, after sign-in to the same server, Desktop looks for that device for up to 30 s and joins the session only if it is still running, then makes itself the active player and sends `Identify`, as Web's Chromecast player does on auto-join. A failed rejoin is silent. The saved session is cleared whenever the session ends.
 - **Server address:** like Web, a `localhost` server address is replaced by the server's `LocalAddress`, because the receiver cannot reach the PC's loopback.
 - **Disconnect:** **Disconnect** asks whether to end the session (`EndSession` is advertised). **Yes** stops playback and closes the receiver app; **No** leaves the TV app running, as Chrome does. Losing the receiver returns Web to local playback and shows a toast.
 - **Not sent:** Web also sends the user's subtitle appearance. Native plugins cannot read Web's user settings, so the receiver uses its defaults. Burn-in and the Chromecast bitrate limit are sent.
@@ -66,10 +69,28 @@ Desktop now implements the sender itself, because Qt WebEngine cannot provide `c
 
 **Validation (2026-12-10, Linux, Qt 6.9.3)**
 
-- `test_cast`: 27 checks. Frame encoding and splitting, oversized and binary frames, mDNS queries and responses, TTL expiry, goodbye packets, compression loops, and sessions against an in-process TLS receiver: launch and relay, join a running app, launch error, app closed from the TV, and app id validation.
+- `test_cast` at first: 27 checks. Frame encoding and splitting, oversized and binary frames, mDNS queries and responses, TTL expiry, goodbye packets, compression loops, and sessions against an in-process TLS receiver: launch and relay, join a running app, launch error, app closed from the TV, and app id validation.
 - [`dev/cast/smoke-cast.py`](../../dev/cast/smoke-cast.py) with [`fake_receiver.py`](../../dev/cast/fake_receiver.py) and Jellyfin 12.4 in Docker: the real app listed **Fake Cast TV - Chromecast** in Server 12's modern **Play On** menu, launched the app, sent `Identify` and `PlayNow` with every field the receiver requires, and the fake receiver fetched the movie from the relayed address with the relayed token (HTTP 200). The now playing bar followed the receiver's progress, pause reached the receiver, and **Disconnect → Yes** sent `Stop` and stopped the receiver app. The server address was `localhost`, so the `LocalAddress` substitution was exercised too.
 - **Real receiver (Windows, release `v2.1.0-pre2-fork.1`):** the owner cast to Loft TV and playback worked. **Disconnect** returned the TV to its idle Chromecast screen.
 - Not yet verified on a real receiver: the legacy layout of Server 10.11, seek, track changes, and network loss during playback.
+
+**Validation of discovery and reconnect (2026-12-11, Linux, Qt 6.9.3)**
+
+- `test_cast`, 39 checks, adds:
+  - **mDNS:** goodbye kept for one second; the known-answer half-TTL rule; multipacket queries with the TC bit; refresh points at 80–97 %; one-shot answers kept; another host's query standing in for ours.
+  - **Session:** join-only never launching and checking the session id; a lost connection being recoverable.
+  - **Component:** reconnect after a dropped connection, with no second `LAUNCH`; resume after a restart, and a resume refused when the session has ended; disconnect while reconnecting.
+- **Live mDNS** on a container network, with a zeroconf responder advertising a fake receiver and a listener logging every query:
+  - First query had QU set, plus a private-port one-shot.
+  - Then queries at 1, 2, 4, 8, 16 and 32 s, each listing the known receiver with its remaining TTL; once less than half the TTL was left, it was not listed and was answered afresh.
+  - Opening the menu (simulated) restarted the round.
+  - The receiver was found within 0.1 s and dropped within a second of its goodbye.
+- **The web player's reconnect and resume logic**, run in Node with a fake native component:
+  - Stays active without a toast while reconnecting, and keeps its playback state.
+  - After an unrequested rejoin, becomes the active player once and sends `Identify`.
+  - Saves and clears the session.
+  - Waits for sign-in before resuming; a failed resume is silent.
+- **Not tested:** a host where port 5353 is held exclusively (the one-shot-only path); a real receiver losing and regaining the network.
 
 ## Playback stops part-way through a film (open, 2026-12-10)
 
@@ -260,15 +281,22 @@ The Desktop sender was checked against these sources:
 | Jellyfin `urn:x-cast:com.connectsdk` messages | Jellyfin Web sender | Meets; only `subtitleAppearance` is not sent |
 | Volume control, kept in step with other senders | sender checklist | Meets: the receiver's volume comes from `RECEIVER_STATUS` |
 | Disconnect without stopping the TV; stop casting | sender checklist | Meets: **Disconnect** asks whether to stop the TV |
-| Reconnect to a still-running session when the sender restarts or the network returns | sender checklist | **Not done** (open CAST-3 item) |
-| Continuous mDNS queries from port 5353: intervals at least double, up to 60 min; Known-Answer Suppression | RFC 6762 §5.2 | **Not met**: after 1 s and 2 s, Desktop queries every 30 s and lists no known answers |
-| Queries from another port are one-shot queries | RFC 6762 §5.1 | Meets, but the private-port query is also repeated every 30 s |
-| First query delayed 20–120 ms; `QU` bit on the first query | RFC 6762 §5.2, §5.4 (SHOULD) | Not done |
-| Records from answers to a private-port query carry TTLs of at most 10 s | RFC 6762 §6.7 (from memory, not re-read) | Desktop keeps them for their TTL and clears expired records every 10 s, so a TV seen only that way can drop out of the list between queries |
+| Reconnect to a still-running session when the sender restarts or the network returns | sender checklist | Meets since 2026-12-11: rejoins after a lost connection, and after a restart |
+| Continuous queries from port 5353: first two at least 1 s apart, then intervals at least doubling, capped at 60 min | RFC 6762 §5.2 (MUST) | Meets since 2026-12-11 |
+| Known-Answer Suppression, listing only records with more than half their TTL left | RFC 6762 §5.2, §7.1 | Meets since 2026-12-11 |
+| Known answers that do not fit: TC bit, then packets without the question, sent straight after | RFC 6762 §7.2 | Meets since 2026-12-11 (packets up to 1472 bytes) |
+| Refresh records of interest at 80, 85, 90, 95 % of TTL plus up to 2 % | RFC 6762 §5.2 | Meets since 2026-12-11; one random offset per received packet, so a receiver's records refresh together |
+| Queries from another port are one-shot queries | RFC 6762 §5.1 | Meets: sent once per round, or as every query when port 5353 is unavailable |
+| First query delayed 20–120 ms; QU bit on the first query of a round only | RFC 6762 §5.2, §5.4 (SHOULD) | Meets since 2026-12-11 |
+| Answers to one-shot queries have TTLs of at most 10 s | RFC 6762 §6.7 | Handled: kept for at least 120 s and refreshed |
+| Goodbye (TTL 0): keep the record with TTL 1, delete a second later | RFC 6762 §10.1 | Meets since 2026-12-11; the receiver is hidden at once |
+| Cache-flush bit; records in other hosts' queries not cached | RFC 6762 §10.2, §7.1 | Meets: one record per name and type, replaced by each answer; queries are never cached |
+| Another host's identical QM query, with no known answers we lack, counts as ours | RFC 6762 §7.3 (SHOULD) | Meets since 2026-12-11; our own looped-back queries are ignored |
+| Packets within the interface MTU | RFC 6762 §17 | Meets: queries up to 1472 bytes |
 
-None of the gaps is on the playback path. They affect how quickly the TV
-list fills, how much mDNS traffic Desktop sends, and whether a session can
-be resumed. The stream failures above happen between the TV and the server.
+The gaps found in the first review were not on the playback path, so they do
+not explain the stream failures above, which happen between the TV and the
+server.
 
 Chromium's keep-alive constants could not be fetched (the source paths have
 moved), so the 30 s silence limit is checked only against the

@@ -54,10 +54,10 @@ CastSession::CastSession(const CastDevice& device, const QString& appId, QObject
   connect(&m_socket, &QSslSocket::encrypted, this, &CastSession::onEncrypted);
   connect(&m_socket, &QSslSocket::readyRead, this, &CastSession::onReadyRead);
   connect(&m_socket, &QSslSocket::disconnected, this, [this]() {
-    finish(QStringLiteral("connection closed"));
+    finish(QStringLiteral("connection closed"), true);
   });
   connect(&m_socket, &QSslSocket::errorOccurred, this, [this](QAbstractSocket::SocketError) {
-    finish(m_socket.errorString());
+    finish(m_socket.errorString(), true);
   });
 
   m_heartbeat.setInterval(HeartbeatMs);
@@ -68,14 +68,21 @@ CastSession::CastSession(const CastDevice& device, const QString& appId, QObject
   m_liveness.setSingleShot(true);
   m_liveness.setInterval(LivenessMs);
   connect(&m_liveness, &QTimer::timeout, this, [this]() {
-    finish(QStringLiteral("the receiver stopped responding"));
+    finish(QStringLiteral("the receiver stopped responding"), true);
   });
 
   m_startTimeout.setSingleShot(true);
   m_startTimeout.setInterval(StartTimeoutMs);
   connect(&m_startTimeout, &QTimer::timeout, this, [this]() {
-    finish(QStringLiteral("the receiver app did not start"));
+    // While rejoining, the receiver may simply be unreachable for now.
+    finish(QStringLiteral("the receiver app did not start"), m_joinOnly);
   });
+}
+
+void CastSession::setJoinOnly(const QString& sessionId)
+{
+  m_joinOnly = true;
+  m_expectedSessionId = sessionId;
 }
 
 CastSession::~CastSession()
@@ -148,8 +155,9 @@ void CastSession::handle(const CastMessage& message)
   {
     if (type == "CLOSE")
     {
+      // The platform closing our connection does not mean the app stopped.
       if (message.sourceId == ReceiverId)
-        finish(QStringLiteral("the receiver closed the connection"));
+        finish(QStringLiteral("the receiver closed the connection"), true);
       else if (!m_transportId.isEmpty() && message.sourceId == m_transportId)
         finish(QStringLiteral("the receiver app closed"));
     }
@@ -194,6 +202,11 @@ void CastSession::handleReceiverStatus(const QJsonObject& status)
       finish(QStringLiteral("the receiver app closed"));
       return;
     }
+    if (m_joinOnly)
+    {
+      finish(QStringLiteral("the cast session is no longer running"));
+      return;
+    }
     if (!m_launchRequested)
     {
       m_launchRequested = true;
@@ -214,12 +227,20 @@ void CastSession::handleReceiverStatus(const QJsonObject& status)
     return;
   }
 
-  m_sessionId = app.value("sessionId").toString();
+  const QString sessionId = app.value("sessionId").toString();
+  if (!m_appConnected && m_joinOnly && !m_expectedSessionId.isEmpty() && sessionId != m_expectedSessionId)
+  {
+    finish(QStringLiteral("the cast session was replaced by a new one"));
+    return;
+  }
+
+  m_sessionId = sessionId;
   if (!m_appConnected)
   {
     m_transportId = transportId;
     send(m_transportId, ConnectionNs, connectPayload());
     m_appConnected = true;
+    m_everConnected = true;
     m_startTimeout.stop();
     qCInfo(castSession) << "Connected to receiver app on" << m_device.name;
     emit connected();
@@ -286,11 +307,12 @@ void CastSession::send(const QString& destination, const QString& nameSpace, con
     m_socket.write(frame);
 }
 
-void CastSession::finish(const QString& error)
+void CastSession::finish(const QString& error, bool recoverable)
 {
   if (m_finished)
     return;
   m_finished = true;
+  m_recoverable = recoverable && !error.isEmpty();
   m_appConnected = false;
   m_heartbeat.stop();
   m_liveness.stop();

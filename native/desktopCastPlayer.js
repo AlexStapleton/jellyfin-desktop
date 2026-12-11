@@ -17,6 +17,10 @@ const TargetPrefix = PlayerId + ':';
 const DefaultReceiverId = 'F007D354';
 const DiscoveryWaitMs = 2500;
 const PairTimeoutMs = 45000;
+// Where the running session is remembered, so Desktop can rejoin it after a
+// restart (Chrome's sender does this with its auto-join policy).
+const SavedSessionKey = 'desktopCast.session';
+const ResumeLoginWaitMs = 60000;
 
 const SupportedCommands = [
     'VolumeUp',
@@ -106,6 +110,69 @@ class desktopCastPlayer {
             });
             return cast;
         });
+
+        this._resumeSavedSession();
+    }
+
+    // ---- remembering the session ----------------------------------------
+
+    _readSavedSession() {
+        try {
+            return JSON.parse(localStorage.getItem(SavedSessionKey) || 'null');
+        } catch {
+            return null;
+        }
+    }
+
+    async _saveSession() {
+        const cast = await this._apiPromise;
+        if (!cast) return;
+        const state = await callNative(cast.sessionState);
+        if (state?.state !== 'connected' || !state.sessionId) return;
+        try {
+            localStorage.setItem(SavedSessionKey, JSON.stringify({
+                deviceId: state.deviceId,
+                appId: state.appId,
+                sessionId: state.sessionId,
+                serverId: this._connections.currentApiClient()?.serverId()
+            }));
+        } catch {
+            // storage full or disabled: nothing to resume later
+        }
+    }
+
+    _forgetSession() {
+        try {
+            localStorage.removeItem(SavedSessionKey);
+        } catch {
+            // ignore
+        }
+    }
+
+    async _resumeSavedSession() {
+        const saved = this._readSavedSession();
+        if (!saved?.deviceId || !saved.appId || !saved.sessionId) return;
+        const cast = await this._apiPromise;
+        if (!cast) return;
+
+        // Wait for sign-in: the receiver needs the user's server and token.
+        const deadline = Date.now() + ResumeLoginWaitMs;
+        let apiClient = null;
+        while (Date.now() < deadline) {
+            apiClient = this._connections.currentApiClient();
+            if (apiClient?.getCurrentUserId()) break;
+            apiClient = null;
+            await new Promise((resolve) => setTimeout(resolve, 2000));
+        }
+        if (!apiClient || (saved.serverId && apiClient.serverId() !== saved.serverId)) {
+            return;
+        }
+
+        this._discoveryStarted = true; // resumeSession starts discovery
+        const ok = await callNative(cast.resumeSession, saved.deviceId, saved.appId, saved.sessionId);
+        if (!ok) {
+            this._forgetSession();
+        }
     }
 
     // ---- discovery and pairing ------------------------------------------
@@ -206,13 +273,23 @@ class desktopCastPlayer {
     }
 
     _onSessionState(state, deviceId, deviceName, error) {
-        const wasConnected = this._state === 'connected';
+        const wasConnected = this._state === 'connected' || this._state === 'reconnecting';
+        const rejoining = this._state === 'reconnecting';
         this._state = state;
+
+        if (state === 'reconnecting') {
+            // The TV may still be playing; the native side is rejoining it.
+            // Keep this player active until that succeeds or gives up.
+            console.warn('[desktopCast] connection lost, reconnecting: ' + error);
+            return;
+        }
 
         if (state === 'connected') {
             this._deviceId = deviceId;
-            this._deviceName = deviceName;
-            this.lastPlayerData = null; // so the next report fires statechange
+            this._deviceName = deviceName || this._deviceName;
+            if (!rejoining) {
+                this.lastPlayerData = null; // so the next report fires statechange
+            }
 
             this.sendMessage({ options: {}, command: 'Identify' });
 
@@ -221,11 +298,17 @@ class desktopCastPlayer {
                 this._pending = null;
                 clearTimeout(pending.timer);
                 pending.resolve();
+            } else if (this._playbackManager.getCurrentPlayer?.() !== this) {
+                // Rejoined without a menu choice (after a restart): become the
+                // active player, as Web's Chromecast player does on auto-join.
+                this._playbackManager.setActivePlayer(PlayerName, this.getCurrentTargetInfo());
             }
+            this._saveSession();
             return;
         }
 
         if (state === 'idle') {
+            this._forgetSession();
             if (this._pending) {
                 this._failPending(error || 'session ended');
             }

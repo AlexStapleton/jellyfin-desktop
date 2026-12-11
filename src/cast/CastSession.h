@@ -21,6 +21,10 @@ public:
   static const QString AppNamespace; // urn:x-cast:com.connectsdk
 
   CastSession(const CastDevice& device, const QString& appId, QObject* parent = nullptr);
+
+  // Rejoins a running receiver app instead of launching one. With
+  // `sessionId`, joins only that session. Call before start().
+  void setJoinOnly(const QString& sessionId);
   ~CastSession() override;
 
   void start();
@@ -37,6 +41,15 @@ public:
 
   const CastDevice& device() const { return m_device; }
   bool isConnected() const { return m_appConnected; }
+  bool wasConnected() const { return m_everConnected; }
+  QString sessionId() const { return m_sessionId; }
+  QString appId() const { return m_appId; }
+
+  // After ended(): true when the connection was lost (network, socket error,
+  // silence) while the receiver app may still be running, so rejoining it can
+  // work. False when the app closed, was replaced, or the session was closed
+  // on purpose.
+  bool isRecoverable() const { return m_recoverable; }
 
 Q_SIGNALS:
   void connected();
@@ -51,7 +64,7 @@ private:
   void handle(const CastMessage& message);
   void handleReceiverStatus(const QJsonObject& status);
   void send(const QString& destination, const QString& nameSpace, const QJsonObject& payload);
-  void finish(const QString& error);
+  void finish(const QString& error, bool recoverable = false);
 
   CastDevice m_device;
   QString m_appId;
@@ -64,6 +77,10 @@ private:
   QString m_sessionId;
   int m_requestId = 0;
   bool m_launchRequested = false;
+  bool m_joinOnly = false;
+  QString m_expectedSessionId;
+  bool m_everConnected = false;
+  bool m_recoverable = false;
   bool m_appConnected = false;
   bool m_finished = false;
 };
