@@ -5,8 +5,8 @@ Releases of this fork are built and published by the **Release Windows build** w
 1. Add the release notes as `docs/releases/<tag>.md` on the branch to release, for example `docs/releases/v2.1.0-pre2-fork.1.md`. Write the body only. The workflow appends a **Build** section with the exact commit and run link.
 2. On GitHub, open **Actions → Release Windows build → Run workflow**. Choose `master` as the branch to release (it holds all fork work), enter the tag, and leave **Mark as a pre-release** ticked for test builds.
 3. The workflow then:
-   - checks that the tag is new and its notes file exists;
-   - builds the Windows app with [build-windows.yml](../../.github/workflows/build-windows.yml), which runs the Windows unit tests and the portable package check;
+   - checks that neither the release nor the tag exists yet, that the notes file exists, and that the tag is `v` + the contents of [`VERSION`](../../VERSION) + a suffix (for example `v2.1.0-pre2-fork.3` while `VERSION` is `2.1.0-pre2`);
+   - builds the Windows app with [build-windows.yml](../../.github/workflows/build-windows.yml), passing the tag's suffix (`-fork.3`) to CMake as `VERSION_SUFFIX`, and runs the Windows unit tests and the portable package check;
    - builds the Cast probe with [build-cast-probe.yml](../../.github/workflows/build-cast-probe.yml), which runs the probe tests;
    - publishes the release with the installer `.exe`, the portable ZIP, `Jellyfin-Cast-Probe.exe`, and `SHA256SUMS.txt`, tagging the commit that was built.
 
@@ -15,3 +15,21 @@ If any build, test, or file check fails, nothing is published. The run takes abo
 The files are not code-signed, so Windows SmartScreen warns on first launch.
 
 Cloud Claude sessions cannot create releases directly. The repository owner starts this workflow.
+
+## Version numbers
+
+The app, the installer's version and the file names use `VERSION` plus the tag's suffix, so `v2.1.0-pre2-fork.3` produces `JellyfinDesktop-2.1.0-pre2-fork.3-x64.exe` and the app reports `2.1.0-pre2-fork.3`. Builds outside the release workflow have no suffix. Locally, pass `-DVERSION_SUFFIX=-fork.3` to CMake to get the same. When upstream bumps `VERSION`, start the fork suffix again at `-fork.1`.
+
+The installer keeps upstream's Inno Setup `AppId`, so a fork installer upgrades an existing install, including an upstream one, and upstream installers replace the fork. A separate `AppId` would stop upgrades of existing installs.
+
+The in-app update check compares the upstream "latest" release tag with the app's version. Its version parser in `native/updatePlugin.js` does not accept a second `-` in the suffix, so suffixed fork builds never show the upstream update prompt.
+
+## Updating libmpv
+
+The Windows build downloads two libmpv archives from SourceForge and refuses them unless their SHA-256 matches a pinned value. To move to a new mpv build:
+
+1. Set the new `MPV_VERSION` in [build-windows.yml](../../.github/workflows/build-windows.yml) and [dev/windows/common.bat](../../dev/windows/common.bat).
+2. Download `mpv-dev-x86_64-v3-<MPV_VERSION>.7z` and `mpv-dev-x86_64-<MPV_VERSION>.7z` from `https://sourceforge.net/projects/mpv-player-windows/files/libmpv/` and run `sha256sum` on them (PowerShell: `Get-FileHash`).
+3. Put the hashes in `MPV_SHA256_X86_64_V3` and `MPV_SHA256_X86_64` in both files, and update the "Recorded" note in build-windows.yml.
+
+A checksum failure in CI on an unchanged `MPV_VERSION` means the download changed; do not update the hash without finding out why.

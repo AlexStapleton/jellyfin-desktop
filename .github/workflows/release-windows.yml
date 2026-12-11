@@ -4,6 +4,9 @@ name: Release Windows build
 # branch, runs the same tests and package checks as build-windows, and
 # publishes them as a GitHub release. Start it from the Actions tab.
 # The release notes come from docs/releases/<tag>.md.
+# The tag must be v<contents of VERSION> plus a suffix, e.g. v2.1.0-pre2-fork.3;
+# the suffix (-fork.3) is built into the app and installer version and the
+# file names, so fork builds are distinguishable from upstream ones.
 
 on:
   workflow_dispatch:
@@ -11,7 +14,7 @@ on:
       tag:
         description: Release tag to create (must have docs/releases/<tag>.md)
         required: true
-        default: v2.1.0-pre2-fork.2
+        default: v2.1.0-pre2-fork.3
       prerelease:
         description: Mark as a pre-release
         type: boolean
@@ -27,9 +30,12 @@ concurrency:
 jobs:
   check:
     runs-on: ubuntu-latest
+    outputs:
+      version_suffix: ${{ steps.tag.outputs.version_suffix }}
     steps:
       - uses: actions/checkout@v7
       - name: Check the tag and release notes
+        id: tag
         env:
           TAG: ${{ inputs.tag }}
           GH_TOKEN: ${{ github.token }}
@@ -46,10 +52,31 @@ jobs:
             echo "::error::Release $TAG already exists."
             exit 1
           fi
+          # An existing tag would make gh release create attach the release to
+          # the tagged (older) commit instead of the one built here.
+          rc=0
+          git ls-remote --exit-code --tags origin "refs/tags/$TAG" >/dev/null || rc=$?
+          if [[ $rc -eq 0 ]]; then
+            echo "::error::Tag $TAG already exists. Pick a new tag."
+            exit 1
+          elif [[ $rc -ne 2 ]]; then
+            echo "::error::Could not check whether tag $TAG exists (git ls-remote exit $rc)."
+            exit 1
+          fi
+          version="$(tr -d '[:space:]' < VERSION)"
+          suffix="${TAG#"v$version"}"
+          if [[ "$suffix" == "$TAG" || ! "$suffix" =~ ^-[0-9A-Za-z._-]+$ ]]; then
+            echo "::error::Tag must be v$version followed by a suffix such as -fork.1 (VERSION is $version)."
+            exit 1
+          fi
+          echo "App version will be $version$suffix"
+          echo "version_suffix=$suffix" >> "$GITHUB_OUTPUT"
 
   windows:
     needs: check
     uses: ./.github/workflows/build-windows.yml
+    with:
+      version_suffix: ${{ needs.check.outputs.version_suffix }}
 
   probe:
     needs: check
@@ -87,6 +114,16 @@ jobs:
           portables=(dist/portable/JellyfinDesktop-*.zip)
           if [[ ${#installers[@]} -ne 1 || ${#portables[@]} -ne 1 || ! -f "dist/probe/Jellyfin Cast Probe.exe" ]]; then
             echo "::error::Expected one installer, one portable ZIP, and the Cast probe."
+            exit 1
+          fi
+          # The build must carry the tag's version (see the check job).
+          if [[ "$(basename "${installers[0]}")" != "JellyfinDesktop-${TAG#v}-x64.exe" ]]; then
+            echo "::error::Installer ${installers[0]} does not carry version ${TAG#v}."
+            exit 1
+          fi
+          # Re-check right before tagging in case the tag appeared during the build.
+          if git ls-remote --exit-code --tags origin "refs/tags/$TAG" >/dev/null; then
+            echo "::error::Tag $TAG was created while this run was building."
             exit 1
           fi
           cp "${installers[0]}" "${portables[0]}" release/
