@@ -234,3 +234,42 @@ needed for: every HDR or Dolby Vision file, 4K H.264, H.264 above level 4.2,
 AV1, and files with picture-based subtitles turned on. 4K HEVC in SDR should
 play without conversion. This last point comes from the device's published
 limits; it has not been tried.
+
+## Protocol compliance review (2026-12-11)
+
+The Desktop sender was checked against these sources:
+
+- Open Screen's `cast_channel.proto` and `message_framer.cc` (Google's open
+  source Cast code);
+- the community protocol description in node-castv2's README (there is no
+  public Cast V2 specification);
+- RFC 6762, Multicast DNS;
+- Google's sender design checklist;
+- for the Jellyfin messages, the official Jellyfin Web sender and the
+  receiver source.
+
+| Requirement | Source | Desktop |
+|---|---|---|
+| CastMessage fields 1–7: version `CASTV2_1_0` (0), source, destination, namespace, payload type `STRING` (0), `payload_utf8` | cast_channel.proto | Meets (`CastMessage.cpp`); unknown fields such as 8–9 are skipped |
+| 4-byte big-endian length before each body; body at most 65 536 bytes | message_framer.cc | Meets; incoming bodies over 64 KiB are refused, outgoing frames are capped at 64 KiB including the header (4 bytes stricter) |
+| TLS to port 8009 (port taken from the SRV record) | node-castv2 | Meets |
+| `CONNECT` to `receiver-0` and to the app's `transportId` before sending; `CLOSE` on leaving | node-castv2 | Meets (`CastSession.cpp`) |
+| Heartbeat `PING`/`PONG` about every 5 s | node-castv2 | Meets: pings every 5 s, answers PINGs, gives up after 30 s of silence |
+| `requestId` on receiver-namespace requests | node-castv2 | Meets, counting up from 1 |
+| `LAUNCH`, `STOP`, `GET_STATUS`, `SET_VOLUME` (level or muted) payloads | node-castv2 | Meets |
+| Jellyfin `urn:x-cast:com.connectsdk` messages | Jellyfin Web sender | Meets; only `subtitleAppearance` is not sent |
+| Volume control, kept in step with other senders | sender checklist | Meets: the receiver's volume comes from `RECEIVER_STATUS` |
+| Disconnect without stopping the TV; stop casting | sender checklist | Meets: **Disconnect** asks whether to stop the TV |
+| Reconnect to a still-running session when the sender restarts or the network returns | sender checklist | **Not done** (open CAST-3 item) |
+| Continuous mDNS queries from port 5353: intervals at least double, up to 60 min; Known-Answer Suppression | RFC 6762 §5.2 | **Not met**: after 1 s and 2 s, Desktop queries every 30 s and lists no known answers |
+| Queries from another port are one-shot queries | RFC 6762 §5.1 | Meets, but the private-port query is also repeated every 30 s |
+| First query delayed 20–120 ms; `QU` bit on the first query | RFC 6762 §5.2, §5.4 (SHOULD) | Not done |
+| Records from answers to a private-port query carry TTLs of at most 10 s | RFC 6762 §6.7 (from memory, not re-read) | Desktop keeps them for their TTL and clears expired records every 10 s, so a TV seen only that way can drop out of the list between queries |
+
+None of the gaps is on the playback path. They affect how quickly the TV
+list fills, how much mDNS traffic Desktop sends, and whether a session can
+be resumed. The stream failures above happen between the TV and the server.
+
+Chromium's keep-alive constants could not be fetched (the source paths have
+moved), so the 30 s silence limit is checked only against the
+5-second heartbeat in node-castv2.
