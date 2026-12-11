@@ -872,8 +872,17 @@ QList<QNetworkInterface> CastDiscovery::multicastInterfaces() const
   for (const QNetworkInterface& iface : QNetworkInterface::allInterfaces())
   {
     const auto flags = iface.flags();
-    if ((flags & QNetworkInterface::IsUp) && (flags & QNetworkInterface::IsRunning) &&
-        (flags & QNetworkInterface::CanMulticast) && !(flags & QNetworkInterface::IsLoopBack))
+    if (!(flags & QNetworkInterface::IsUp) || !(flags & QNetworkInterface::IsRunning) ||
+        !(flags & QNetworkInterface::CanMulticast) || (flags & QNetworkInterface::IsLoopBack))
+      continue;
+    // Discovery is IPv4 only. The IPv4 socket cannot send on an interface
+    // without an IPv4 address: setMulticastInterface() fails and the packet
+    // would go out again on the previously selected interface.
+    const QList<QNetworkAddressEntry> entries = iface.addressEntries();
+    const bool hasIpv4 = std::any_of(entries.cbegin(), entries.cend(), [](const QNetworkAddressEntry& entry) {
+      return entry.ip().protocol() == QAbstractSocket::IPv4Protocol;
+    });
+    if (hasIpv4)
       interfaces << iface;
   }
   return interfaces;
@@ -993,6 +1002,9 @@ void CastDiscovery::sendQuery(bool firstOfRound)
     }
     for (const QNetworkInterface& iface : interfaces)
     {
+      // multicastInterfaces() lists only interfaces with an IPv4 address:
+      // Qt 6 does not report a failure here, and a failed call would send
+      // the packet again on the previously selected interface.
       socket->setMulticastInterface(iface);
       for (const QByteArray& packet : packets)
         socket->writeDatagram(packet, MdnsGroup, MdnsPort);
