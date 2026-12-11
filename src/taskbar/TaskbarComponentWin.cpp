@@ -24,10 +24,30 @@ using ABI::Windows::Storage::Streams::IRandomAccessStreamReferenceStatics;
 /////////////////////////////////////////////////////////////////////////////////////////
 TaskbarComponentWin::~TaskbarComponentWin()
 {
+  // Normally already done on aboutToQuit: this object is a function-local static, so it
+  // is destroyed after Qt has shut COM down, too late to release COM objects.
+  teardown();
+}
+
+/////////////////////////////////////////////////////////////////////////////////////////
+void TaskbarComponentWin::teardown()
+{
   if (m_initialized)
   {
     m_systemControls->remove_ButtonPressed(m_buttonPressedToken);
     m_displayUpdater->ClearAll();
+    m_initialized = false;
+  }
+
+  m_thumbnail.Reset();
+  m_displayUpdater.Reset();
+  m_systemControls.Reset();
+
+  if (m_taskbar)
+  {
+    // Its destructor resets the taskbar progress and releases ITaskbarList3.
+    delete m_taskbar;
+    m_taskbar = nullptr;
   }
 }
 
@@ -49,7 +69,13 @@ void TaskbarComponentWin::setWindow(QQuickWindow* window)
   connect(&PlayerComponent::Get(), &PlayerComponent::playing, this, &TaskbarComponentWin::playing);
   connect(&PlayerComponent::Get(), &PlayerComponent::paused, this, &TaskbarComponentWin::paused);
   connect(&PlayerComponent::Get(), &PlayerComponent::stopped, this, &TaskbarComponentWin::stopped);
+  // A playback error ends playback without stopped(); without this the taskbar
+  // buttons, progress and the SMTC "Playing" state stayed up.
+  connect(&PlayerComponent::Get(), &PlayerComponent::error, this, &TaskbarComponentWin::stopped);
   connect(&PlayerComponent::Get(), &PlayerComponent::onMetaData, this, &TaskbarComponentWin::onMetaData);
+
+  // Release the COM objects while COM is still up (see the destructor).
+  connect(qApp, &QCoreApplication::aboutToQuit, this, &TaskbarComponentWin::teardown, Qt::UniqueConnection);
 
   setControlsVisible(false);
   setPaused(false);

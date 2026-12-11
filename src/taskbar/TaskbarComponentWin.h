@@ -27,6 +27,7 @@ private:
   void playing();
   void stopped();
   void paused();
+  void teardown();
 
   HRESULT buttonPressed(ABI::Windows::Media::ISystemMediaTransportControls* sender,
     ABI::Windows::Media::ISystemMediaTransportControlsButtonPressedEventArgs* args);
