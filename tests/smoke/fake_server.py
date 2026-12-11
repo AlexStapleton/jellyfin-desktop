@@ -8,6 +8,8 @@ on stdout once it accepts connections. Every request is logged to stderr as
 "REQ <method> <path>".
 
 - GET /System/Info/Public answers the JSON the app's connectivity check needs.
+- /sso/start redirects to /idp-login on "localhost" (another origin), whose page
+  sends the browser back to 127.0.0.1 with window.location, like an SSO login.
 - Any other GET or HEAD answers a small HTML page whose script logs
   "SMOKE-PAGE-LOADED <location.href>" with console.log; the app writes the
   page's console output to its log (SystemComponent::jsLog).
@@ -22,9 +24,30 @@ PAGE = b"""<!doctype html>
 <head><meta charset="utf-8"><title>Fake Jellyfin server</title></head>
 <body style="background:#101010;color:#fff">
 <h1>Fake Jellyfin server</h1>
-<script>console.log("SMOKE-PAGE-LOADED " + location.href);</script>
+<script>
+console.log("SMOKE-PAGE-LOADED " + location.href);
+// Scenario hooks, chosen by the saved server URL's fragment.
+if (location.hash === "#sso") {
+  setTimeout(() => { window.location = "/sso/start"; }, 500);
+}
+if (location.hash === "#reset" && !sessionStorage.getItem("smoke-reset")) {
+  sessionStorage.setItem("smoke-reset", "1");
+  window.initCompleted.then(() => {
+    console.log("SMOKE-RESET-CALLED");
+    window.api.window.showServerSelection();
+  });
+}
+</script>
 </body>
 </html>
+"""
+
+IDP_PAGE = b"""<!doctype html>
+<html><body><h1>Fake identity provider</h1>
+<script>
+console.log("SMOKE-IDP-LOADED " + location.href);
+setTimeout(() => { window.location = "http://127.0.0.1:PORT/sso/return?code=1"; }, 500);
+</script></body></html>
 """
 
 SYSTEM_INFO = json.dumps({
@@ -54,7 +77,19 @@ class Handler(http.server.BaseHTTPRequestHandler):
         sys.stderr.write("REQ %s %s\n" % (self.command, self.path))
         sys.stderr.flush()
         path = self.path.split("?", 1)[0]
-        if path.lower() == "/system/info/public":
+        port = self.server.server_address[1]
+        if path == "/sso/start":
+            # Like an SSO plugin: redirect to the identity provider, here the same
+            # server under another origin (localhost instead of 127.0.0.1).
+            self.send_response(302)
+            self.send_header("Location", "http://localhost:%d/idp-login" % port)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+        elif path == "/idp-login":
+            # The identity provider sends the user back with a script, which
+            # Chromium reports as a clicked link.
+            self._send(IDP_PAGE.replace(b"PORT", str(port).encode()), "text/html; charset=utf-8")
+        elif path.lower() == "/system/info/public":
             self._send(SYSTEM_INFO, "application/json")
         else:
             self._send(PAGE, "text/html; charset=utf-8")

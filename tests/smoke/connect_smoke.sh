@@ -16,7 +16,7 @@
 
 set -euo pipefail
 
-ALL_SCENARIOS=(connect)
+ALL_SCENARIOS=(connect sso reset)
 
 APP="${1:?usage: connect_smoke.sh <path-to-jellyfin-desktop> [scenario...]}"
 shift
@@ -243,6 +243,55 @@ scenario_connect() {
   wait_for_log "SMOKE-PAGE-LOADED $SERVER_URL"
   # Give a late hand-off to the system browser a moment to show up.
   sleep 2
+  check_no_external_open
+  stop_app
+}
+
+# SSO: the server redirects to an identity provider on another origin, which
+# sends the user back to the server with a script. The return must stay in the
+# app window (regression in fork.3 to fork.5).
+scenario_sso() {
+  new_config sso "${SERVER_URL}#sso"
+  : > "$BROWSER_LOG"
+  start_app "$WORK/sso/app.log" --log-level debug
+  wait_for_log "SMOKE-IDP-LOADED"
+  wait_for_log "SMOKE-PAGE-LOADED ${SERVER_URL}sso/return?code=1"
+  sleep 2
+  check_no_external_open
+  stop_app
+}
+
+# Reset Saved Server: the server page calls showServerSelection. The start page
+# must stay on the server list instead of connecting to the old server again.
+scenario_reset() {
+  local conf loads
+  new_config reset "${SERVER_URL}#reset"
+  : > "$BROWSER_LOG"
+  start_app "$WORK/reset/app.log" --log-level debug
+  wait_for_log "SMOKE-RESET-CALLED"
+  # Wait for the chooser to load again after the reset.
+  local deadline=$((SECONDS + TIMEOUT))
+  until (($(grep -c "WebEngineLoadRequest success: qrc:///web-client/extension/find-webclient.html" "$APP_LOG" || true) >= 2)); do
+    if ((SECONDS >= deadline)); then
+      log "FAIL: the server list did not load again after the reset"
+      return 1
+    fi
+    sleep 0.5
+  done
+  # Give a wrong auto-connect time to happen.
+  sleep 4
+  # Count in the app's stdout only: app_logs also includes the profile log file,
+  # which repeats every line.
+  loads="$(grep -c "SMOKE-PAGE-LOADED" "$APP_LOG" || true)"
+  if ((loads != 1)); then
+    log "FAIL: the server page loaded $loads times; after the reset it must not load again"
+    return 1
+  fi
+  conf="$(find "$CONFIG_DIR" -name jellyfin-desktop.conf -type f | head -n 1)"
+  if ! python3 -I -c 'import json,sys; sys.exit(json.load(open(sys.argv[1]))["sections"]["main"].get("userWebClient") != "")' "$conf"; then
+    log "FAIL: the saved server was not cleared"
+    return 1
+  fi
   check_no_external_open
   stop_app
 }
