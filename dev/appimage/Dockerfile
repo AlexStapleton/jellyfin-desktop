@@ -99,7 +99,7 @@ RUN rm -rf /AppDir/usr/lib/dri \
 # in AppRun can find them all. Uses hard copies, not symlinks.
 RUN find /AppDir/usr/lib -mindepth 2 \( -name '*.so' -o -name '*.so.*' \) | while read lib; do \
         base="$(basename "$lib")" ; \
-        [ ! -e "/AppDir/usr/lib/$base" ] && cp -L "$lib" "/AppDir/usr/lib/$base" ; \
+        if [ ! -e "/AppDir/usr/lib/$base" ]; then cp -L "$lib" "/AppDir/usr/lib/$base" ; fi ; \
     done
 
 # Fix absolute-path DT_NEEDED entries (e.g. /usr/lib/libmujs.so).

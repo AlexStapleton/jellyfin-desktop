@@ -4,6 +4,11 @@ HERE="$(dirname "$(readlink -f "$0")")"
 # Export APPDIR so child process wrappers (QtWebEngineProcess) can find
 # the bundled ld-linux without fragile directory-level counting.
 export APPDIR="${HERE}"
+# The Chromium sandbox is off. It came in with the first AppImage commit
+# (bcd2326) without a stated reason; the likely cause is that WebEngine's
+# helper runs through the bundled ld-linux (see webengine-wrapper.c), which the
+# sandbox's re-exec of /proc/self/exe does not survive. Re-enable only after
+# testing the AppImage on several distros.
 export QTWEBENGINE_DISABLE_SANDBOX=1
 export QT_PLUGIN_PATH="${HERE}/usr/lib/qt6/plugins"
 export QML_IMPORT_PATH="${HERE}/usr/lib/qt6/qml"
@@ -14,6 +19,9 @@ export SPA_PLUGIN_DIR="${HERE}/usr/lib/spa-0.2"
 export PIPEWIRE_MODULE_DIR="${HERE}/usr/lib/pipewire-0.3"
 
 # LD_LIBRARY_PATH for child processes that inherit the environment.
+# Note: this (and LD_PRELOAD below) also reaches host programs the app starts,
+# such as xdg-open or a browser, which then load the bundled glibc-linked libs.
+# WebEngine's helper relies on it, so it is kept; see webengine-wrapper.c.
 export LD_LIBRARY_PATH="${HERE}/usr/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 
 # Library search path: AppDir first for most libs, then host paths as fallback

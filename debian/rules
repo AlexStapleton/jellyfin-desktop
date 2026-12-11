@@ -3,5 +3,7 @@
 %:
 	dh $@
 
+# Build MpvQt from the external/mpvqt submodule; no Debian/Ubuntu release
+# packages it, and debian/control does not depend on it.
 override_dh_auto_configure:
-	dh_auto_configure -- -DCHECK_FOR_UPDATES=ON
+	dh_auto_configure -- -DCHECK_FOR_UPDATES=ON -DUSE_STATIC_MPVQT=ON
