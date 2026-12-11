@@ -253,14 +253,35 @@ jobs:
             'Jellyfin Desktop.exe'
             'QtWebEngineProcess.exe'
             'libmpv-2.dll'
+            'vcruntime140.dll'
+            'msvcp140.dll'
+            'd3dcompiler_47.dll'
+            'opengl32sw.dll'
             'qml/QtWebEngine/ControlsDelegates/qmldir'
             'qml/QtWebEngine/ControlsDelegates/ToolTip.qml'
             # The delegates' file, folder and colour dialogs import it.
             'qml/QtQuick/Dialogs/qmldir'
+            'translations/qtwebengine_locales/en-US.pak'
           )
           foreach ($path in $required) {
             if ($null -eq $archive.GetEntry($path)) {
               throw "Missing $path in $($packages[0].Name)."
+            }
+          }
+          # Files CompleteBundleWin.cmake drops because nothing loads them.
+          $unwanted = @(
+            'dxcompiler.dll'
+            'dxil.dll'
+            'concrt140.dll'
+            'vccorlib140.dll'
+            'Qt6Xml.dll'
+            'Qt6QuickControls2Material.dll'
+            'generic/qtuiotouchplugin.dll'
+            'translations/qt_en.qm'
+          )
+          foreach ($path in $unwanted) {
+            if ($null -ne $archive.GetEntry($path)) {
+              throw "$path should not be in $($packages[0].Name)."
             }
           }
         } finally {

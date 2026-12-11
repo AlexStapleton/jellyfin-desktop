@@ -15,7 +15,7 @@ if(IS_DIRECTORY "${WEBENGINE_DELEGATES_DIR}")
 endif()
 
 execute_process(
-  COMMAND "${QTROOT}/bin/windeployqt.exe" --verbose 9 ${WINDEPLOYQT_QMLDIRS} "${CMAKE_INSTALL_PREFIX}/Jellyfin Desktop.exe"
+  COMMAND "${QTROOT}/bin/windeployqt.exe" --verbose 9 --no-system-dxc-compiler ${WINDEPLOYQT_QMLDIRS} "${CMAKE_INSTALL_PREFIX}/Jellyfin Desktop.exe"
   RESULT_VARIABLE WINDEPLOYQT_RESULT
 )
 
@@ -27,13 +27,38 @@ endif()
 # - qmltooling/qmldbg_*: QML debugger/profiler, only loaded with -qmljsdebugger.
 # - position/qtposition_nmea.dll: needs Qt6SerialPort.dll, which is not shipped,
 #   so it cannot load. The other position plugins stay for WebEngine geolocation.
+# - generic/qtuiotouchplugin.dll: TUIO network touch input, only loaded when
+#   asked for with -plugin TuioTouch.
 # opengl32sw.dll (software OpenGL) is kept: Qt falls back to it on machines
 # without a working OpenGL driver (VMs, remote desktop).
 file(REMOVE_RECURSE "${CMAKE_INSTALL_PREFIX}/qmltooling")
+file(REMOVE_RECURSE "${CMAKE_INSTALL_PREFIX}/generic")
 file(REMOVE "${CMAKE_INSTALL_PREFIX}/position/qtposition_nmea.dll")
 
-# windeployqt may miss Qt6Xml.dll - copy explicitly
-file(INSTALL "${QTROOT}/bin/Qt6Xml.dll" DESTINATION "${CMAKE_INSTALL_PREFIX}")
+# Qt's own translations (translations/qt_*.qm): the app installs no QTranslator,
+# so they are never loaded. Not --no-translations: that would also cut Qt
+# WebEngine's locales (translations/qtwebengine_locales) down to en-US.
+file(GLOB QT_TRANSLATIONS "${CMAKE_INSTALL_PREFIX}/translations/qt_*.qm")
+if(QT_TRANSLATIONS)
+  file(REMOVE ${QT_TRANSLATIONS})
+endif()
+
+# Qt Quick Controls styles the app never selects. It sets no style, so Qt uses
+# the platform default (FluentWinUI3 or Windows, falling back to Fusion/Basic);
+# those stay.
+foreach(style Imagine Material Universal)
+  file(REMOVE_RECURSE "${CMAKE_INSTALL_PREFIX}/qml/QtQuick/Controls/${style}")
+  file(GLOB STYLE_DLLS "${CMAKE_INSTALL_PREFIX}/Qt6QuickControls2${style}*.dll")
+  if(STYLE_DLLS)
+    file(REMOVE ${STYLE_DLLS})
+  endif()
+endforeach()
+
+# QML type descriptions are only read by tooling (qmllint, Qt Creator).
+file(GLOB_RECURSE QMLTYPES_FILES "${CMAKE_INSTALL_PREFIX}/qml/*.qmltypes")
+if(QMLTYPES_FILES)
+  file(REMOVE ${QMLTYPES_FILES})
+endif()
 
 # Qt WebEngine loads this module at runtime, so windeployqt's import scan misses it.
 if(IS_DIRECTORY "${WEBENGINE_DELEGATES_DIR}")
@@ -41,7 +66,8 @@ if(IS_DIRECTORY "${WEBENGINE_DELEGATES_DIR}")
        DESTINATION "${CMAKE_INSTALL_PREFIX}/qml/QtWebEngine"
        PATTERN "*d.dll" EXCLUDE
        PATTERN "*.pdb" EXCLUDE
-       PATTERN "*.lib" EXCLUDE)
+       PATTERN "*.lib" EXCLUDE
+       PATTERN "*.qmltypes" EXCLUDE)
 else()
   message(WARNING "Qt WebEngine ControlsDelegates not found at ${WEBENGINE_DELEGATES_DIR}; web dialogs and tooltips may be unavailable")
 endif()
@@ -87,13 +113,21 @@ endif()
 set(VCRUNTIME_DIR "${WIN_DEPS_DIR}/vcruntime")
 set(VCREDIST_EXE "${WIN_DEPS_DIR}/vc_redist.x64.exe")
 
+# Only the runtime DLLs something in the package imports. The redist folder
+# also has concrt140, vccorlib140, msvcp140_atomic_wait and msvcp140_codecvt_ids,
+# which no shipped binary loads. The installer (redist\ -> app folder when
+# needed) and the portable ZIP (redist\ -> root) both take this set.
+set(VC_RUNTIME_DLLS vcruntime140.dll vcruntime140_1.dll msvcp140.dll msvcp140_1.dll msvcp140_2.dll)
+
 if(EXISTS "${VCRUNTIME_DIR}" AND EXISTS "${VCREDIST_EXE}")
   # Copy runtime DLLs to redist subfolder
+  file(REMOVE_RECURSE "${CMAKE_INSTALL_PREFIX}/redist")
   file(MAKE_DIRECTORY "${CMAKE_INSTALL_PREFIX}/redist")
-  file(GLOB RUNTIME_DLLS "${VCRUNTIME_DIR}/*.dll")
-  foreach(dll_path ${RUNTIME_DLLS})
-    get_filename_component(dll_name "${dll_path}" NAME)
-    file(INSTALL "${dll_path}" DESTINATION "${CMAKE_INSTALL_PREFIX}/redist")
+  foreach(dll_name ${VC_RUNTIME_DLLS})
+    if(NOT EXISTS "${VCRUNTIME_DIR}/${dll_name}")
+      message(FATAL_ERROR "VC runtime ${dll_name} not found in ${VCRUNTIME_DIR}")
+    endif()
+    file(INSTALL "${VCRUNTIME_DIR}/${dll_name}" DESTINATION "${CMAKE_INSTALL_PREFIX}/redist")
     message(STATUS "Bundled runtime: ${dll_name}")
   endforeach()
 

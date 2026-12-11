@@ -86,6 +86,11 @@ Type: files; Name: "{app}\vcruntime140_1.dll"; Check: not NeedsBundledRuntime
 Type: files; Name: "{app}\msvcp140.dll"; Check: not NeedsBundledRuntime
 Type: files; Name: "{app}\msvcp140_1.dll"; Check: not NeedsBundledRuntime
 Type: files; Name: "{app}\msvcp140_2.dll"; Check: not NeedsBundledRuntime
+; Runtime DLLs older versions bundled although nothing loads them.
+Type: files; Name: "{app}\concrt140.dll"
+Type: files; Name: "{app}\vccorlib140.dll"
+Type: files; Name: "{app}\msvcp140_atomic_wait.dll"
+Type: files; Name: "{app}\msvcp140_codecvt_ids.dll"
 
 [Files]
 ; Main application files (exclude redist folder - handled separately)

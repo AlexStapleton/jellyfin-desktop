@@ -3,7 +3,6 @@
 
 set(SOURCE_DIR "@CMAKE_INSTALL_PREFIX@")
 set(ZIP_DIR "@CMAKE_CURRENT_BINARY_DIR@/portable")
-set(PROJECT_SOURCE_DIR "@PROJECT_SOURCE_DIR@")
 
 # Clean and create ZIP staging directory
 file(REMOVE_RECURSE "${ZIP_DIR}")
@@ -24,18 +23,16 @@ foreach(f ${ALL_FILES})
   file(COPY "${SOURCE_DIR}/${f}" DESTINATION "${ZIP_DIR}/${dir}")
 endforeach()
 
-# Copy runtime DLLs to root (for portable use)
-# CI puts the runtime in <source>/deps; dev/windows/setup.bat uses dev/windows/deps.
-set(VCRUNTIME_DIR "${PROJECT_SOURCE_DIR}/deps/vcruntime")
-if(NOT EXISTS "${VCRUNTIME_DIR}" AND EXISTS "${PROJECT_SOURCE_DIR}/dev/windows/deps/vcruntime")
-  set(VCRUNTIME_DIR "${PROJECT_SOURCE_DIR}/dev/windows/deps/vcruntime")
-endif()
-if(EXISTS "${VCRUNTIME_DIR}")
-  file(GLOB RUNTIME_DLLS "${VCRUNTIME_DIR}/*.dll")
+# Copy runtime DLLs to root (for portable use). CompleteBundleWin put the set
+# the app needs into redist/, the same files the installer uses.
+file(GLOB RUNTIME_DLLS "${SOURCE_DIR}/redist/*.dll")
+if(RUNTIME_DLLS)
   foreach(dll ${RUNTIME_DLLS})
     file(COPY "${dll}" DESTINATION "${ZIP_DIR}")
   endforeach()
   message(STATUS "Bundled VC runtime DLLs for portable package")
+else()
+  message(WARNING "No VC runtime DLLs in ${SOURCE_DIR}/redist; the portable package needs an installed VC++ runtime")
 endif()
 
 # Create portable marker file
