@@ -6,6 +6,10 @@ on:
   push:
     branches:
       - master
+    paths-ignore:
+      # Docs-only pushes change nothing this workflow builds or tests.
+      - '**.md'
+      - 'docs/**'
 
 jobs:
   build:

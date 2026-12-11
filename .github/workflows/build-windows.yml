@@ -30,6 +30,10 @@ on:
     branches:
       - master
       - 'claude/**'
+    paths-ignore:
+      # Docs-only pushes change nothing this workflow builds or tests.
+      - '**.md'
+      - 'docs/**'
 
 jobs:
   # claude/** branches are usually pushed together with master at the same
