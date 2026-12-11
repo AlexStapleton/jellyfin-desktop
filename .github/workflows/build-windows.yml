@@ -91,11 +91,29 @@ jobs:
         modules: "qtwebengine qtwebchannel qtpositioning"
         cache: true
     - name: Install Inno Setup
-      # windows-latest already ships Inno Setup (6.7.1 as of 2026-12), so this is
-      # normally a no-op. Not pinned with --version: choco refuses to downgrade
-      # when the image has a newer one, which would break the build.
+      # Pinned: the official installer from Inno Setup's GitHub releases, checked
+      # by SHA-256 and installed into RUNNER_TEMP, so the build doesn't depend on
+      # whatever version the runner image ships. To update, change all three
+      # values; the hash is the installer's own (sha256sum innosetup-X.Y.Z.exe).
+      env:
+        INNO_VERSION: 6.7.1
+        INNO_TAG: is-6_7_1
+        INNO_SHA256: 4d11e8050b6185e0d49bd9e8cc661a7a59f44959a621d31d11033124c4e8a7b0
       run: |
-        choco install innosetup -y
+        $ErrorActionPreference = 'Stop'
+        $exe = Join-Path $env:RUNNER_TEMP "innosetup-$env:INNO_VERSION.exe"
+        Invoke-WebRequest -Uri "https://github.com/jrsoftware/issrc/releases/download/$env:INNO_TAG/innosetup-$env:INNO_VERSION.exe" -OutFile $exe
+        $hash = (Get-FileHash $exe -Algorithm SHA256).Hash.ToLowerInvariant()
+        if ($hash -ne $env:INNO_SHA256) { throw "Inno Setup installer SHA-256 mismatch: $hash" }
+        $dir = Join-Path $env:RUNNER_TEMP 'inno'
+        $p = Start-Process -FilePath $exe -Wait -PassThru -ArgumentList @(
+          '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/SP-', '/CURRENTUSER', "/DIR=$dir")
+        if ($p.ExitCode -ne 0) { throw "Inno Setup installer exited with $($p.ExitCode)" }
+        $iscc = Join-Path $dir 'ISCC.exe'
+        if (-not (Test-Path $iscc)) { throw "ISCC.exe not found in $dir" }
+        Write-Host "Inno Setup $((Get-Item $iscc).VersionInfo.ProductVersion) at $iscc"
+        # Windows PowerShell's Out-File -Encoding utf8 would add a BOM to the env file.
+        [IO.File]::AppendAllText($env:GITHUB_ENV, "INNO_ISCC=$iscc`n", (New-Object Text.UTF8Encoding $false))
       shell: powershell
     - name: Install dependencies
       run: |
@@ -175,11 +193,12 @@ jobs:
         )
         call "%VS_PATH%\VC\Auxiliary\Build\${{ matrix.vcvars }}"
         cd build
-        set PATH=%PATH%;C:\Program Files (x86)\Inno Setup 6;%CD%
+        set PATH=%PATH%;%CD%
+        set "INNO_ISCC=%INNO_ISCC:\=/%"
         set "QT_ROOT_DIR=%QT_ROOT_DIR:\=/%"
         set "VERSION_ARGS="
         if defined VERSION_SUFFIX set "VERSION_ARGS=-DVERSION_SUFFIX=%VERSION_SUFFIX%"
-        cmake -GNinja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_INSTALL_PREFIX=output -DQTROOT=%QT_ROOT_DIR% -DMPV_INCLUDE_DIR=mpv/include -DMPV_LIBRARY=mpv/libmpv-2.dll -DCHECK_FOR_UPDATES=ON -DUSE_STATIC_MPVQT=ON -DINNO_COMPRESSION=%INNO_COMPRESSION% %VERSION_ARGS% ..
+        cmake -GNinja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_INSTALL_PREFIX=output -DQTROOT=%QT_ROOT_DIR% -DMPV_INCLUDE_DIR=mpv/include -DMPV_LIBRARY=mpv/libmpv-2.dll -DCHECK_FOR_UPDATES=ON -DUSE_STATIC_MPVQT=ON -DINNO_COMPRESSION=%INNO_COMPRESSION% "-DISCC=%INNO_ISCC%" %VERSION_ARGS% ..
         if errorlevel 1 exit /b 1
         lib /def:mpv\mpv.def /out:mpv\libmpv-2.dll.lib /MACHINE:${{ matrix.machine }}
         ninja
