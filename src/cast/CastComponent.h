@@ -63,6 +63,16 @@ public:
   static constexpr int ResumeWaitMs = 30000;
   static constexpr int ReconnectGiveUpMs = 10 * 60 * 1000;
   static constexpr int ReconnectMaxDelayMs = 30000;
+  // A rejoined connection must hold this long before a later loss gets a new
+  // give-up window. Until then the window of the first loss still applies.
+  static constexpr int ReconnectStableMs = 60000;
+
+  // For tests: shortens the give-up window and the stability period.
+  void setReconnectTimingForTesting(int giveUpMs, int stableMs)
+  {
+    m_giveUpMs = giveUpMs;
+    m_stableMs = stableMs;
+  }
 
 Q_SIGNALS:
   void devicesChanged(const QVariantList& devices);
@@ -96,7 +106,10 @@ private:
   QString m_state = QStringLiteral("idle");
   Target m_target;
   QTimer m_reconnectTimer;
+  QTimer m_stableTimer;     // ends the give-up window once a rejoin has held
   QDateTime m_reconnectDeadline;
+  int m_giveUpMs = ReconnectGiveUpMs;
+  int m_stableMs = ReconnectStableMs;
   int m_reconnectDelayMs = 0;
   bool m_resuming = false;  // resumeSession(): quiet failure, no retries
 };

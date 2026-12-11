@@ -69,11 +69,52 @@ void appendRecord(QByteArray& out, const QString& name, quint16 type, quint32 tt
   out.append(data);
 }
 
-QByteArray castResponse(quint32 ttl, const QString& friendlyName = QStringLiteral("Den TV"),
-                        quint32 ipv4 = 0xC0A80132, quint16 port = 8009)
+QByteArray responseHeader(quint16 answers, quint16 additionals)
 {
-  const QString instance = QStringLiteral("Chromecast-abc123._googlecast._tcp.local");
-  const QString host = QStringLiteral("abc123.local");
+  QByteArray packet;
+  appendU16(packet, 0);      // id
+  appendU16(packet, 0x8400); // response, authoritative
+  appendU16(packet, 0);      // questions
+  appendU16(packet, answers);
+  appendU16(packet, 0);
+  appendU16(packet, additionals);
+  return packet;
+}
+
+QByteArray srvData(quint16 port, const QString& host)
+{
+  QByteArray srv;
+  appendU16(srv, 0);
+  appendU16(srv, 0);
+  appendU16(srv, port);
+  appendName(srv, host);
+  return srv;
+}
+
+QByteArray txtData(const QStringList& entries)
+{
+  QByteArray txt;
+  for (const QString& entry : entries)
+  {
+    QByteArray bytes = entry.toUtf8();
+    txt.append(char(bytes.size()));
+    txt.append(bytes);
+  }
+  return txt;
+}
+
+QByteArray aData(quint32 ipv4)
+{
+  QByteArray a;
+  appendU32(a, ipv4);
+  return a;
+}
+
+QByteArray castResponse(quint32 ttl, const QString& friendlyName = QStringLiteral("Den TV"),
+                        quint32 ipv4 = 0xC0A80132, quint16 port = 8009, const QString& id = QStringLiteral("abc123"))
+{
+  const QString instance = QStringLiteral("Chromecast-%1._googlecast._tcp.local").arg(id);
+  const QString host = id + QStringLiteral(".local");
 
   QByteArray packet;
   appendU16(packet, 0);      // id
@@ -95,7 +136,7 @@ QByteArray castResponse(quint32 ttl, const QString& friendlyName = QStringLitera
   appendRecord(packet, instance, 33, ttl, srv);
 
   QByteArray txt;
-  for (const QString& entry : {QStringLiteral("id=abc123"), QStringLiteral("md=Chromecast"),
+  for (const QString& entry : {QStringLiteral("id=") + id, QStringLiteral("md=Chromecast"),
                                QStringLiteral("fn=") + friendlyName})
   {
     QByteArray bytes = entry.toUtf8();
@@ -123,6 +164,8 @@ public:
 
   bool appRunning = false;
   LaunchMode launchMode = LaunchMode::Launch;
+  bool silent = false;              // never answer anything
+  bool dropAfterAppConnect = false; // drop the sender right after it joins the app
   QStringList received;          // "namespace type" for every message
   QList<QJsonObject> appMessages; // messages on the app namespace
   QString transportId = QStringLiteral("transport-1");
@@ -202,6 +245,15 @@ private:
     const QString type = payload.value("type").toString();
     received << message.nameSpace + " " + type + " " + message.destinationId;
     const int requestId = payload.value("requestId").toInt();
+    if (silent)
+      return;
+
+    if (dropAfterAppConnect && message.nameSpace == ConnectionNs && type == "CONNECT" &&
+        message.destinationId == transportId)
+    {
+      QTimer::singleShot(100, this, &FakeCastReceiver::dropConnection);
+      return;
+    }
 
     if (message.nameSpace == HeartbeatNs && type == "PING")
       send(message.destinationId, HeartbeatNs, QJsonObject{{"type", "PONG"}});
@@ -259,6 +311,8 @@ private slots:
   void testFrameReaderRejectsOversizedFrame();
   void testRejectsBinaryPayload();
   void testRejectsTruncatedBody();
+  void testRejectsMalformedVarints();
+  void testFrameSizeBoundary();
 
   // mDNS
   void testQueryPacket();
@@ -273,6 +327,13 @@ private slots:
   void testRefreshSchedule();
   void testLegacyAnswersKept();
   void testCoversOurQuery();
+  void testRecordsWithDifferentTtls();
+  void testIgnoresUnrelatedServices();
+  void testRecordsInAnyOrder();
+  void testTtlCapped();
+  void testRejectsShortSrv();
+  void testDottedInstanceLabel();
+  void testIngestReportsChanges();
 
   // Session against the fake receiver
   void testLaunchesAndRelays();
@@ -283,6 +344,8 @@ private slots:
   void testJoinOnlyDoesNotLaunch();
   void testJoinOnlyChecksSession();
   void testConnectionLossIsRecoverable();
+  void testAnswersPing();
+  void testLivenessTimeout();
 
   // Component
   void testAppIdValidation_data();
@@ -291,13 +354,15 @@ private slots:
   void testComponentReconnects();
   void testComponentResumes();
   void testComponentDisconnectWhileReconnecting();
+  void testComponentSwitchesDevice();
+  void testComponentGivesUpOnFlappingReceiver();
 
 private:
   // Makes the fake receiver known to the component's discovery as "abc123".
-  void announce(const FakeCastReceiver& receiver)
+  void announce(const FakeCastReceiver& receiver, const QString& id = QStringLiteral("abc123"))
   {
     CastComponent::Get().discovery().ingestForTesting(
-      castResponse(120, QStringLiteral("Fake TV"), 0x7F000001, receiver.port()));
+      castResponse(120, QStringLiteral("Fake TV ") + id, 0x7F000001, receiver.port(), id));
   }
 
   CastDevice fakeDevice(const FakeCastReceiver& receiver)
@@ -379,6 +444,85 @@ void TestCast::testRejectsTruncatedBody()
 {
   QByteArray body = CastMessage{"a", "b", "ns", "payload"}.toFrame().mid(4);
   QVERIFY(!CastMessage::fromBody(body.left(body.size() - 3)));
+}
+
+void TestCast::testRejectsMalformedVarints()
+{
+  const QByteArray valid = CastMessage{"a", "b", "ns", "payload"}.toFrame().mid(4);
+  QVERIFY(CastMessage::fromBody(valid));
+
+  // A field number above 2^29 - 1 that would alias payload_utf8 (6) once
+  // truncated to 32 bits: (2^32 + 6) << 3 | 2.
+  QByteArray aliased = CastMessage{"a", "b", "ns", "payload"}.toFrame().mid(4);
+  const quint64 key = ((quint64(1) << 32) + 6) << 3 | 2;
+  quint64 value = key;
+  QByteArray varint;
+  do
+  {
+    quint8 byte = value & 0x7f;
+    value >>= 7;
+    if (value)
+      byte |= 0x80;
+    varint.append(char(byte));
+  } while (value);
+  QVERIFY(!CastMessage::fromBody(aliased + varint + QByteArray(1, 1) + "x"));
+
+  // Field number 0.
+  QVERIFY(!CastMessage::fromBody(valid + QByteArray("\x00\x00", 2)));
+
+  // A ten-byte varint whose last byte carries more than the top bit.
+  QByteArray overflow = valid;
+  overflow.append(char(0x08)); // field 1, varint
+  overflow.append(QByteArray(9, char(0xff)));
+  overflow.append(char(0x02));
+  QVERIFY(!CastMessage::fromBody(overflow));
+  overflow.chop(1);
+  overflow.append(char(0x01)); // the largest valid ten-byte varint
+  QVERIFY(CastMessage::fromBody(overflow));
+}
+
+void TestCast::testFrameSizeBoundary()
+{
+  // A body of exactly 64 KiB is accepted, one byte more is refused.
+  QByteArray body(CastMessage::MaxFrameSize, 'x');
+  QByteArray frame(4, '\0');
+  qToBigEndian<quint32>(quint32(body.size()), frame.data());
+  frame += body;
+
+  CastFrameReader reader;
+  bool error = false;
+  reader.append(frame.left(40000));
+  QVERIFY(!reader.next(error));
+  QVERIFY(!error);
+  reader.append(frame.mid(40000) + CastMessage{"a", "b", "ns", "after"}.toFrame());
+  std::optional<QByteArray> first = reader.next(error);
+  QVERIFY(first && !error);
+  QCOMPARE(first->size(), CastMessage::MaxFrameSize);
+  std::optional<QByteArray> second = reader.next(error);
+  QVERIFY(second && !error);
+  QCOMPARE(CastMessage::fromBody(*second)->payload, QStringLiteral("after"));
+  QVERIFY(!reader.next(error));
+
+  // Outgoing frames, header included, are capped at 64 KiB: the largest
+  // frame is sent and arrives, one byte more is refused.
+  FakeCastReceiver receiver;
+  QVERIFY(receiver.listen());
+  CastSession session(fakeDevice(receiver), AppId);
+  QSignalSpy connected(&session, &CastSession::connected);
+  session.start();
+  QVERIFY(connected.wait(10000));
+
+  // The payload length takes three varint bytes instead of one.
+  const int overhead = CastMessage{"sender-0", receiver.transportId, CastSession::AppNamespace, ""}.toFrame().size() + 2;
+  const QString prefix = QStringLiteral("{\"command\":\"");
+  const QString largest = prefix + QString(CastMessage::MaxFrameSize - overhead - prefix.size() - 2, 'z') + "\"}";
+  QCOMPARE(CastMessage({"sender-0", receiver.transportId, CastSession::AppNamespace, largest}).toFrame().size(),
+           CastMessage::MaxFrameSize);
+  QVERIFY(!session.sendToApp(prefix + "z" + largest.mid(prefix.size())));
+  QVERIFY(session.sendToApp(largest));
+  QTRY_COMPARE(receiver.appMessages.size(), 1);
+  QCOMPARE(receiver.appMessages.first().value("command").toString().size(), largest.size() - prefix.size() - 2);
+  session.close(false);
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -578,6 +722,225 @@ void TestCast::testCoversOurQuery()
   QVERIFY(!cache.coversOurQuery(MdnsCastCache::buildQueries(false, {ours, other}).first(), now));
 }
 
+void TestCast::testRecordsWithDifferentTtls()
+{
+  // RFC 6762 recommends 120 s for host records and 75 min for the rest. The
+  // A record must be refreshed in time even though the PTR is still fresh.
+  const QString instance = QStringLiteral("Chromecast-abc123._googlecast._tcp.local");
+  const QString host = QStringLiteral("abc123.local");
+  auto response = [&](quint32 ptrTtl, quint32 addressTtl) {
+    QByteArray packet = responseHeader(1, 3);
+    QByteArray ptr;
+    appendName(ptr, instance);
+    appendRecord(packet, MdnsCastCache::ServiceName, 12, ptrTtl, ptr);
+    appendRecord(packet, instance, 33, ptrTtl, srvData(8009, host));
+    appendRecord(packet, instance, 16, ptrTtl, txtData({"id=abc123", "fn=Den TV"}));
+    appendRecord(packet, host, 1, addressTtl, aData(0xC0A80132));
+    return packet;
+  };
+
+  MdnsCastCache cache;
+  QDateTime now = QDateTime::currentDateTimeUtc();
+  QVERIFY(cache.ingest(response(4500, 120), now));
+
+  // The first refresh point is the A record's, at 80-82 % of 120 s.
+  QDateTime refresh = cache.nextRefresh(QDateTime());
+  QVERIFY(refresh >= now.addSecs(96) && refresh <= now.addMSecs(98400));
+
+  // Early on, the PTR is a known answer and nothing else is asked.
+  QCOMPARE(cache.knownAnswers(now.addSecs(10)).size(), 1);
+  QVERIFY(cache.refreshQuestions(now.addSecs(10)).isEmpty());
+
+  // At the refresh point the PTR is no longer listed, and the A record is
+  // asked for directly.
+  const QDateTime due = now.addSecs(97);
+  QVERIFY(cache.knownAnswers(due).isEmpty());
+  const QList<MdnsCastCache::Question> questions = cache.refreshQuestions(due);
+  QCOMPARE(questions.size(), 1);
+  QCOMPARE(questions[0].name, host);
+  QCOMPARE(questions[0].type, quint16(1));
+
+  QList<QByteArray> packets =
+    MdnsCastCache::buildQueries(false, cache.knownAnswers(due), MdnsCastCache::MaxQuerySize, questions);
+  QCOMPARE(packets.size(), 1);
+  QCOMPARE(qFromBigEndian<quint16>(packets[0].constData() + 4), quint16(2));
+  QCOMPARE(qFromBigEndian<quint16>(packets[0].constData() + 6), quint16(0));
+  QVERIFY(packets[0].contains(QByteArray("\x06" "abc123" "\x05" "local\x00\x00\x01\x00\x01", 16)));
+  // Another host's plain PTR query does not stand in for this one.
+  QVERIFY(!cache.coversOurQuery(MdnsCastCache::buildQuery(false), due));
+
+  // Without an answer the address expires and the receiver drops out ...
+  MdnsCastCache unanswered = cache;
+  unanswered.expire(now.addSecs(121));
+  QVERIFY(unanswered.devices().isEmpty());
+
+  // ... but the A answer alone renews it, and the PTR is listed again.
+  QByteArray addressOnly = responseHeader(1, 0);
+  appendRecord(addressOnly, host, 1, 120, aData(0xC0A80132));
+  QVERIFY(cache.ingest(addressOnly, due));
+  cache.expire(now.addSecs(121));
+  QCOMPARE(cache.devices().size(), 1);
+  QCOMPARE(cache.knownAnswers(now.addSecs(122)).size(), 1);
+  QVERIFY(cache.refreshQuestions(now.addSecs(122)).isEmpty());
+}
+
+void TestCast::testIgnoresUnrelatedServices()
+{
+  // Records of other services on the LAN are not cached, so their (short)
+  // TTLs do not drive our refresh queries.
+  QByteArray packet = responseHeader(2, 3);
+  QByteArray ptr;
+  appendName(ptr, "Printer._ipp._tcp.local");
+  appendRecord(packet, "_ipp._tcp.local", 12, 10, ptr);
+  appendRecord(packet, "Printer._ipp._tcp.local", 33, 10, srvData(631, "printer.local"));
+  appendRecord(packet, "Printer._ipp._tcp.local", 16, 10, txtData({"id=printer", "fn=Printer"}));
+  appendRecord(packet, "printer.local", 1, 10, aData(0xC0A80140));
+  appendRecord(packet, "laptop.local", 1, 10, aData(0xC0A80141));
+
+  MdnsCastCache cache;
+  QDateTime now = QDateTime::currentDateTimeUtc();
+  bool changed = true;
+  QVERIFY(cache.ingest(packet, now, false, &changed));
+  QVERIFY(!changed);
+  QVERIFY(cache.devices().isEmpty());
+  QVERIFY(!cache.nextRefresh(QDateTime()).isValid());
+
+  // SRV/TXT records for an instance that is not a Cast PTR target are
+  // ignored even if the name looks like a Cast instance.
+  QByteArray orphan = responseHeader(2, 0);
+  appendRecord(orphan, "Stray._googlecast._tcp.local", 33, 10, srvData(8009, "stray.local"));
+  appendRecord(orphan, "stray.local", 1, 10, aData(0xC0A80142));
+  QVERIFY(cache.ingest(orphan, now, false, &changed));
+  QVERIFY(!changed);
+  QVERIFY(!cache.nextRefresh(QDateTime()).isValid());
+
+  // With a receiver cached, only its records set the schedule.
+  QVERIFY(cache.ingest(castResponse(120), now));
+  QVERIFY(cache.ingest(packet, now));
+  QCOMPARE(cache.devices().size(), 1);
+  QVERIFY(cache.nextRefresh(QDateTime()) >= now.addSecs(96));
+  QVERIFY(cache.refreshQuestions(now).isEmpty());
+}
+
+void TestCast::testRecordsInAnyOrder()
+{
+  // A, TXT, SRV and then PTR in one packet still resolve the receiver.
+  const QString instance = QStringLiteral("Chromecast-abc123._googlecast._tcp.local");
+  const QString host = QStringLiteral("abc123.local");
+  QByteArray packet = responseHeader(4, 0);
+  appendRecord(packet, host, 1, 120, aData(0xC0A80132));
+  appendRecord(packet, instance, 16, 120, txtData({"id=abc123", "fn=Den TV"}));
+  appendRecord(packet, instance, 33, 120, srvData(8009, host));
+  QByteArray ptr;
+  appendName(ptr, instance);
+  appendRecord(packet, MdnsCastCache::ServiceName, 12, 120, ptr);
+
+  MdnsCastCache cache;
+  QVERIFY(cache.ingest(packet));
+  QCOMPARE(cache.devices().size(), 1);
+  QCOMPARE(cache.devices()[0].name, QStringLiteral("Den TV"));
+
+  // A new SRV target drops the old address once nothing points at it.
+  QDateTime now = QDateTime::currentDateTimeUtc();
+  QByteArray moved = responseHeader(2, 0);
+  appendRecord(moved, instance, 33, 120, srvData(8009, "other.local"));
+  appendRecord(moved, "other.local", 1, 120, aData(0xC0A80133));
+  QVERIFY(cache.ingest(moved, now));
+  QCOMPARE(cache.devices().size(), 1);
+  QCOMPARE(cache.devices()[0].address, QHostAddress("192.168.1.51"));
+}
+
+void TestCast::testTtlCapped()
+{
+  MdnsCastCache cache;
+  QDateTime now = QDateTime::currentDateTimeUtc();
+  QVERIFY(cache.ingest(castResponse(86400), now));
+  cache.expire(now.addSecs(MdnsCastCache::MaxTtl - 1));
+  QCOMPARE(cache.devices().size(), 1);
+  cache.expire(now.addSecs(MdnsCastCache::MaxTtl + 1));
+  QVERIFY(cache.devices().isEmpty());
+}
+
+void TestCast::testRejectsShortSrv()
+{
+  const QString instance = QStringLiteral("Chromecast-abc123._googlecast._tcp.local");
+  QByteArray ptr;
+  appendName(ptr, instance);
+
+  // Six bytes: no room for the target name.
+  QByteArray shortSrv = responseHeader(2, 0);
+  appendRecord(shortSrv, MdnsCastCache::ServiceName, 12, 120, ptr);
+  appendRecord(shortSrv, instance, 33, 120, srvData(8009, "x").left(6));
+  shortSrv.append(QByteArray("\x01x\x00", 3)); // a name right after the record
+  MdnsCastCache cache;
+  QVERIFY(!cache.ingest(shortSrv));
+
+  // A target name that runs past the record's own length.
+  QByteArray overrun = responseHeader(2, 0);
+  appendRecord(overrun, MdnsCastCache::ServiceName, 12, 120, ptr);
+  QByteArray srv = srvData(8009, "abc123.local");
+  appendName(overrun, instance);
+  appendU16(overrun, 33);
+  appendU16(overrun, 0x8001);
+  appendU32(overrun, 120);
+  appendU16(overrun, 8); // claims 8 bytes, the name needs more
+  overrun.append(srv);
+  QVERIFY(!cache.ingest(overrun));
+  QVERIFY(cache.devices().isEmpty());
+}
+
+void TestCast::testDottedInstanceLabel()
+{
+  // An instance label may contain dots ("Mr. TV"). It must be written back
+  // into known answers as one label.
+  QByteArray instanceName;
+  instanceName.append(char(6)).append("Mr. TV");
+  instanceName.append(QByteArray("\x0b_googlecast\x04_tcp\x05local\x00", 24));
+  QByteArray packet = responseHeader(1, 3);
+  appendRecord(packet, MdnsCastCache::ServiceName, 12, 120, instanceName);
+  // SRV and TXT for the same name, written raw.
+  auto rawRecord = [&](quint16 type, const QByteArray& data) {
+    packet.append(instanceName);
+    appendU16(packet, type);
+    appendU16(packet, 0x8001);
+    appendU32(packet, 120);
+    appendU16(packet, quint16(data.size()));
+    packet.append(data);
+  };
+  rawRecord(33, srvData(8009, "mrtv.local"));
+  rawRecord(16, txtData({"id=mrtv"}));
+  appendRecord(packet, "mrtv.local", 1, 120, aData(0xC0A80150));
+
+  MdnsCastCache cache;
+  QDateTime now = QDateTime::currentDateTimeUtc();
+  QVERIFY(cache.ingest(packet, now));
+  QCOMPARE(cache.devices().size(), 1);
+  QCOMPARE(cache.devices()[0].name, QStringLiteral("mr. tv")); // first label, no fn
+
+  const QList<MdnsCastCache::KnownAnswer> known = cache.knownAnswers(now);
+  QCOMPARE(known.size(), 1);
+  const QByteArray query = MdnsCastCache::buildQueries(false, known).first();
+  QVERIFY(query.contains(QByteArray("\x06mr. tv\x0b_googlecast", 19)));
+  QVERIFY(cache.coversOurQuery(query, now));
+
+  // Labels over 63 bytes are cut on a character boundary: 62 ASCII bytes and
+  // a two-byte character become 62 bytes, not 63.
+  const QString longLabel = QString(62, 'a') + QChar(0xe9);
+  const QByteArray cut =
+    MdnsCastCache::buildQueries(false, {{longLabel + "._googlecast._tcp.local", 100}}).first();
+  QVERIFY(cut.contains(char(62) + QByteArray(62, 'a') + "\x0b_googlecast"));
+}
+
+void TestCast::testIngestReportsChanges()
+{
+  MdnsCastCache cache;
+  bool changed = true;
+  QVERIFY(cache.ingest(MdnsCastCache::buildQuery(false), QDateTime::currentDateTimeUtc(), false, &changed));
+  QVERIFY(!changed);
+  QVERIFY(cache.ingest(castResponse(120), QDateTime::currentDateTimeUtc(), false, &changed));
+  QVERIFY(changed);
+}
+
 ///////////////////////////////////////////////////////////////////////////////
 // Session
 ///////////////////////////////////////////////////////////////////////////////
@@ -676,11 +1039,28 @@ void TestCast::testAppClosedRemotely()
 
 void TestCast::testSendBeforeConnectFails()
 {
-  CastDevice device;
-  device.address = QHostAddress::LocalHost;
-  device.port = 1;
-  CastSession session(device, AppId);
-  QVERIFY(!session.sendToApp("{}"));
+  FakeCastReceiver receiver;
+  QVERIFY(receiver.listen());
+
+  CastSession session(fakeDevice(receiver), AppId);
+  QSignalSpy connected(&session, &CastSession::connected);
+  QVERIFY(!session.sendToApp(compact(QJsonObject{{"command", "early"}}))); // not started
+  session.start();
+  QVERIFY(!session.sendToApp(compact(QJsonObject{{"command", "early"}}))); // TLS not up yet
+  QVERIFY(connected.wait(10000));
+  QVERIFY(session.sendToApp(compact(QJsonObject{{"command", "late"}})));
+  QTRY_COMPARE(receiver.appMessages.size(), 1);
+  QCOMPARE(receiver.appMessages.first().value("command").toString(), QStringLiteral("late"));
+
+  // A session whose connection failed never sends either.
+  CastDevice nowhere;
+  nowhere.address = QHostAddress::LocalHost;
+  nowhere.port = 1;
+  CastSession failed(nowhere, AppId);
+  QSignalSpy ended(&failed, &CastSession::ended);
+  failed.start();
+  QVERIFY(ended.wait(10000));
+  QVERIFY(!failed.sendToApp("{}"));
 }
 
 void TestCast::testJoinOnlyDoesNotLaunch()
@@ -739,6 +1119,38 @@ void TestCast::testConnectionLossIsRecoverable()
   QVERIFY(session.isRecoverable());
   QVERIFY(session.wasConnected());
   QCOMPARE(session.sessionId(), QStringLiteral("session-1"));
+}
+
+void TestCast::testAnswersPing()
+{
+  FakeCastReceiver receiver;
+  QVERIFY(receiver.listen());
+
+  CastSession session(fakeDevice(receiver), AppId);
+  QSignalSpy connected(&session, &CastSession::connected);
+  session.start();
+  QVERIFY(connected.wait(10000));
+
+  receiver.send("receiver-0", HeartbeatNs, QJsonObject{{"type", "PING"}});
+  QTRY_VERIFY(receiver.received.contains(HeartbeatNs + " PONG receiver-0"));
+  session.close(false);
+}
+
+void TestCast::testLivenessTimeout()
+{
+  // A receiver that accepts the connection and then says nothing at all.
+  FakeCastReceiver receiver;
+  receiver.silent = true;
+  QVERIFY(receiver.listen());
+
+  CastSession session(fakeDevice(receiver), AppId);
+  session.setLivenessTimeoutForTesting(500);
+  QSignalSpy ended(&session, &CastSession::ended);
+  session.start();
+  QVERIFY(ended.wait(10000));
+  QVERIFY(ended.first().at(0).toString().contains("stopped responding"));
+  QVERIFY(session.isRecoverable());
+  QVERIFY(receiver.received.contains(ConnectionNs + " CONNECT receiver-0"));
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -853,6 +1265,72 @@ void TestCast::testComponentDisconnectWhileReconnecting()
   QCOMPARE(states.first().at(3).toString(), QString());
   QTest::qWait(2500); // no further attempts
   QCOMPARE(component.sessionState().value("state").toString(), QStringLiteral("idle"));
+}
+
+void TestCast::testComponentSwitchesDevice()
+{
+  FakeCastReceiver first;
+  FakeCastReceiver second;
+  FakeCastReceiver broken;
+  broken.launchMode = FakeCastReceiver::LaunchMode::Fail;
+  QVERIFY(first.listen());
+  QVERIFY(second.listen());
+  QVERIFY(broken.listen());
+  announce(first, "first");
+  announce(second, "second");
+  announce(broken, "broken");
+
+  CastComponent& component = CastComponent::Get();
+  QVERIFY(component.connectDevice("first", AppId));
+  QTRY_COMPARE_WITH_TIMEOUT(component.sessionState().value("state").toString(), QStringLiteral("connected"), 10000);
+
+  // Switching drops the first connection and leaves its app running.
+  QSignalSpy states(&component, &CastComponent::sessionStateChanged);
+  QVERIFY(component.connectDevice("second", AppId));
+  QCOMPARE(states.first().at(0).toString(), QStringLiteral("connecting"));
+  QCOMPARE(states.first().at(1).toString(), QStringLiteral("second"));
+  QTRY_COMPARE_WITH_TIMEOUT(component.sessionState().value("state").toString(), QStringLiteral("connected"), 10000);
+  QCOMPARE(component.sessionState().value("deviceId").toString(), QStringLiteral("second"));
+  QTRY_VERIFY(first.received.contains(ConnectionNs + " CLOSE receiver-0"));
+  QVERIFY(first.appRunning);
+
+  // Switching to a receiver that fails ends in idle with an error for it,
+  // not in a retry of the receiver left behind.
+  states.clear();
+  QVERIFY(component.connectDevice("broken", AppId));
+  QTRY_COMPARE_WITH_TIMEOUT(component.sessionState().value("state").toString(), QStringLiteral("idle"), 10000);
+  QCOMPARE(states.last().at(1).toString(), QStringLiteral("broken"));
+  QVERIFY(!states.last().at(3).toString().isEmpty());
+  QTest::qWait(1500);
+  QCOMPARE(component.sessionState().value("state").toString(), QStringLiteral("idle"));
+}
+
+void TestCast::testComponentGivesUpOnFlappingReceiver()
+{
+  // A receiver that drops the connection right after every rejoin. Each
+  // rejoin succeeds, but the give-up window of the first loss still applies.
+  FakeCastReceiver receiver;
+  QVERIFY(receiver.listen());
+  announce(receiver);
+
+  CastComponent& component = CastComponent::Get();
+  component.setReconnectTimingForTesting(3000, 60000);
+  QVERIFY(component.connectDevice("abc123", AppId));
+  QTRY_COMPARE_WITH_TIMEOUT(component.sessionState().value("state").toString(), QStringLiteral("connected"), 10000);
+
+  QSignalSpy states(&component, &CastComponent::sessionStateChanged);
+  receiver.dropAfterAppConnect = true;
+  receiver.dropConnection();
+  QTRY_COMPARE_WITH_TIMEOUT(component.sessionState().value("state").toString(), QStringLiteral("idle"), 15000);
+  component.setReconnectTimingForTesting(CastComponent::ReconnectGiveUpMs, CastComponent::ReconnectStableMs);
+
+  QVERIFY(receiver.connections >= 2);
+  QStringList seen;
+  for (const QList<QVariant>& state : states)
+    seen << state.at(0).toString();
+  QVERIFY2(seen.contains("connected"), qPrintable(seen.join(',')));  // a rejoin did succeed
+  QCOMPARE(seen.last(), QStringLiteral("idle"));
+  QVERIFY(!states.last().at(3).toString().isEmpty());
 }
 
 QTEST_GUILESS_MAIN(TestCast)

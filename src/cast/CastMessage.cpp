@@ -49,6 +49,9 @@ void writeString(QByteArray& out, int field, const QString& value)
   out.append(utf8);
 }
 
+// Largest protobuf field number (2^29 - 1).
+constexpr quint64 MaxFieldNumber = 0x1FFFFFFF;
+
 bool readVarint(const QByteArray& in, int& pos, quint64& value)
 {
   value = 0;
@@ -57,6 +60,9 @@ bool readVarint(const QByteArray& in, int& pos, quint64& value)
     if (pos >= in.size())
       return false;
     const quint8 byte = quint8(in.at(pos++));
+    // The tenth byte holds only the top bit of a 64-bit value.
+    if (shift == 63 && byte > 1)
+      return false;
     value |= quint64(byte & 0x7f) << shift;
     if (!(byte & 0x80))
       return true;
@@ -97,6 +103,10 @@ std::optional<CastMessage> CastMessage::fromBody(const QByteArray& body)
   {
     quint64 key;
     if (!readVarint(body, pos, key))
+      return std::nullopt;
+    // Field 0 is invalid, and larger numbers than 2^29 - 1 would alias the
+    // known fields once cast to int.
+    if ((key >> 3) == 0 || (key >> 3) > MaxFieldNumber)
       return std::nullopt;
     const int field = int(key >> 3);
     const int type = int(key & 0x7);
@@ -154,23 +164,37 @@ std::optional<CastMessage> CastMessage::fromBody(const QByteArray& body)
 }
 
 /////////////////////////////////////////////////////////////////////////////////////////
+void CastFrameReader::append(const QByteArray& data)
+{
+  // Drop the frames already read once per append rather than once per frame.
+  if (m_offset > 0)
+  {
+    m_buffer.remove(0, m_offset);
+    m_offset = 0;
+  }
+  m_buffer.append(data);
+}
+
+/////////////////////////////////////////////////////////////////////////////////////////
 std::optional<QByteArray> CastFrameReader::next(bool& error)
 {
   error = false;
-  if (m_buffer.size() < 4)
+  const qsizetype available = m_buffer.size() - m_offset;
+  if (available < 4)
     return std::nullopt;
 
-  const quint32 length = qFromBigEndian<quint32>(m_buffer.constData());
+  const quint32 length = qFromBigEndian<quint32>(m_buffer.constData() + m_offset);
   if (length > quint32(CastMessage::MaxFrameSize))
   {
     error = true;
     m_buffer.clear();
+    m_offset = 0;
     return std::nullopt;
   }
-  if (quint32(m_buffer.size() - 4) < length)
+  if (quint64(available - 4) < length)
     return std::nullopt;
 
-  QByteArray body = m_buffer.mid(4, int(length));
-  m_buffer.remove(0, int(length) + 4);
+  QByteArray body = m_buffer.mid(m_offset + 4, qsizetype(length));
+  m_offset += 4 + qsizetype(length);
   return body;
 }

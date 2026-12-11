@@ -61,7 +61,11 @@ bool readName(const QByteArray& packet, int& pos, QString& name)
       return false;
     if (cursor + 1 + length > packet.size())
       return false;
-    labels << QString::fromUtf8(packet.mid(cursor + 1, length));
+    // Presentation form: escape dots and backslashes inside a label so the
+    // name can be split into the same labels again.
+    QString label = QString::fromUtf8(packet.mid(cursor + 1, length));
+    label.replace(QLatin1Char('\\'), QLatin1String("\\\\")).replace(QLatin1Char('.'), QLatin1String("\\."));
+    labels << label;
     cursor += 1 + length;
   }
 
@@ -101,11 +105,49 @@ void appendU32(QByteArray& out, quint32 value)
   out.append(buffer, 4);
 }
 
+// Splits a name in presentation form into its labels, undoing the escapes
+// readName() adds.
+QStringList splitName(const QString& name)
+{
+  QStringList labels;
+  QString label;
+  for (int i = 0; i < name.size(); i++)
+  {
+    const QChar c = name.at(i);
+    if (c == QLatin1Char('\\') && i + 1 < name.size())
+      label += name.at(++i);
+    else if (c == QLatin1Char('.'))
+    {
+      if (!label.isEmpty())
+        labels << label;
+      label.clear();
+    }
+    else
+      label += c;
+  }
+  if (!label.isEmpty())
+    labels << label;
+  return labels;
+}
+
+// A label is at most 63 bytes. Cut longer ones on a UTF-8 character
+// boundary, never inside a multibyte sequence.
+QByteArray labelBytes(const QString& label)
+{
+  QByteArray bytes = label.toUtf8();
+  if (bytes.size() <= 63)
+    return bytes;
+  int cut = 63;
+  while (cut > 0 && (quint8(bytes.at(cut)) & 0xc0) == 0x80)
+    cut--;
+  return bytes.left(cut);
+}
+
 void appendName(QByteArray& out, const QString& name)
 {
-  for (const QString& label : name.split('.', Qt::SkipEmptyParts))
+  for (const QString& label : splitName(name))
   {
-    const QByteArray bytes = label.toUtf8().left(63);
+    const QByteArray bytes = labelBytes(label);
     out.append(char(bytes.size()));
     out.append(bytes);
   }
@@ -156,12 +198,21 @@ QByteArray MdnsCastCache::buildQuery(bool unicastResponse)
 }
 
 /////////////////////////////////////////////////////////////////////////////////////////
-QList<QByteArray> MdnsCastCache::buildQueries(bool unicastResponse, const QList<KnownAnswer>& known, int maxSize)
+QList<QByteArray> MdnsCastCache::buildQueries(bool unicastResponse, const QList<KnownAnswer>& known, int maxSize,
+                                              const QList<Question>& extraQuestions)
 {
+  const quint16 qclass = unicastResponse ? quint16(UnicastResponseBit | ClassIn) : ClassIn;
   QByteArray question;
   appendName(question, ServiceName);
   appendU16(question, TypePtr);
-  appendU16(question, unicastResponse ? quint16(UnicastResponseBit | ClassIn) : ClassIn);
+  appendU16(question, qclass);
+  for (const Question& extra : extraQuestions)
+  {
+    appendName(question, extra.name);
+    appendU16(question, extra.type);
+    appendU16(question, qclass);
+  }
+  const quint16 questionCount = quint16(1 + extraQuestions.size());
 
   // RFC 6762 section 7.2: the first packet carries the question; any further
   // packets carry only known answers. All but the last have the TC bit.
@@ -184,7 +235,7 @@ QList<QByteArray> MdnsCastCache::buildQueries(bool unicastResponse, const QList<
   for (int i = 0; i < bodies.size(); i++)
   {
     const bool last = i == bodies.size() - 1;
-    packets << header(last ? 0 : FlagTruncated, i == 0 ? 1 : 0, quint16(answerCounts[i])) + bodies[i];
+    packets << header(last ? 0 : FlagTruncated, i == 0 ? questionCount : 0, quint16(answerCounts[i])) + bodies[i];
   }
   return packets;
 }
@@ -202,15 +253,18 @@ MdnsCastCache::Record MdnsCastCache::makeRecord(const QDateTime& now, quint32 tt
   }
   else
   {
-    record.ttl = legacy ? std::max(ttl, LegacyMinimumTtl) : ttl;
+    record.ttl = std::min(legacy ? std::max(ttl, LegacyMinimumTtl) : ttl, MaxTtl);
     record.jitter = jitter;
   }
   return record;
 }
 
 /////////////////////////////////////////////////////////////////////////////////////////
-bool MdnsCastCache::ingest(const QByteArray& packet, const QDateTime& now, bool legacy)
+bool MdnsCastCache::ingest(const QByteArray& packet, const QDateTime& now, bool legacy, bool* changed)
 {
+  if (changed)
+    *changed = false;
+
   quint16 flags, questions, answers, authorities, additionals;
   if (!readU16(packet, 2, flags) || !readU16(packet, 4, questions) || !readU16(packet, 6, answers) ||
       !readU16(packet, 8, authorities) || !readU16(packet, 10, additionals))
@@ -234,6 +288,21 @@ bool MdnsCastCache::ingest(const QByteArray& packet, const QDateTime& now, bool 
     pos += 4;
   }
 
+  // First read and check every record, then store the relevant ones. The
+  // records of one receiver can come in any order, so PTRs are stored before
+  // the SRV and TXT records they name, and those before the addresses.
+  struct Parsed
+  {
+    QString name;
+    quint16 type = 0;
+    Record record;
+    QString target; // PTR instance or SRV target
+    quint16 port = 0;
+    QHash<QString, QString> values;
+    QHostAddress address;
+  };
+  QList<Parsed> parsed;
+
   const int records = answers + authorities + additionals;
   for (int i = 0; i < records; i++)
   {
@@ -254,54 +323,49 @@ bool MdnsCastCache::ingest(const QByteArray& packet, const QDateTime& now, bool 
     // record of each type here, so a new record always replaces the old one.
     if ((rrClass & 0x7fff) != ClassIn)
       continue;
-    const Record base = makeRecord(now, ttl, legacy, jitter);
 
+    Parsed entry;
+    entry.name = key(name);
+    entry.type = type;
     switch (type)
     {
       case TypePtr:
       {
-        if (key(name) != key(ServiceName))
-          break;
+        if (entry.name != key(ServiceName))
+          continue;
         int cursor = dataStart;
         QString instance;
-        if (!readName(packet, cursor, instance))
+        if (!readName(packet, cursor, instance) || cursor > dataEnd)
           return false;
-        m_instances.insert(key(instance), base);
+        entry.target = key(instance);
         break;
       }
       case TypeSrv:
       {
-        quint16 port;
-        if (!readU16(packet, dataStart + 4, port))
+        // Priority, weight, port, then a name of at least one byte.
+        if (rdLength < 7 || !readU16(packet, dataStart + 4, entry.port))
           return false;
         int cursor = dataStart + 6;
         QString target;
-        if (!readName(packet, cursor, target))
+        if (!readName(packet, cursor, target) || cursor > dataEnd)
           return false;
-        Srv srv;
-        static_cast<Record&>(srv) = base;
-        srv.target = target;
-        srv.port = port;
-        m_srv.insert(key(name), srv);
+        entry.target = key(target);
         break;
       }
       case TypeTxt:
       {
-        Txt txt;
-        static_cast<Record&>(txt) = base;
         int cursor = dataStart;
         while (cursor < dataEnd)
         {
           const int length = quint8(packet.at(cursor));
           if (cursor + 1 + length > dataEnd)
             return false;
-          const QString entry = QString::fromUtf8(packet.mid(cursor + 1, length));
-          const int eq = entry.indexOf('=');
+          const QString text = QString::fromUtf8(packet.mid(cursor + 1, length));
+          const int eq = text.indexOf('=');
           if (eq > 0)
-            txt.values.insert(entry.left(eq).toLower(), entry.mid(eq + 1));
+            entry.values.insert(text.left(eq).toLower(), text.mid(eq + 1));
           cursor += 1 + length;
         }
-        m_txt.insert(key(name), txt);
         break;
       }
       case TypeA:
@@ -309,17 +373,90 @@ bool MdnsCastCache::ingest(const QByteArray& packet, const QDateTime& now, bool 
         quint32 ipv4;
         if (rdLength != 4 || !readU32(packet, dataStart, ipv4))
           return false;
-        Address address;
-        static_cast<Record&>(address) = base;
-        address.address = QHostAddress(ipv4);
-        m_addresses.insert(key(name), address);
+        entry.address = QHostAddress(ipv4);
         break;
       }
       default:
-        break;
+        continue;
+    }
+    entry.record = makeRecord(now, ttl, legacy, jitter);
+    parsed << entry;
+  }
+
+  bool stored = false;
+  for (const Parsed& entry : parsed)
+  {
+    if (entry.type == TypePtr)
+    {
+      m_instances.insert(entry.target, entry.record);
+      stored = true;
     }
   }
+  for (const Parsed& entry : parsed)
+  {
+    if ((entry.type != TypeSrv && entry.type != TypeTxt) || !m_instances.contains(entry.name))
+      continue;
+    if (entry.type == TypeSrv)
+    {
+      Srv srv;
+      static_cast<Record&>(srv) = entry.record;
+      srv.target = entry.target;
+      srv.port = entry.port;
+      m_srv.insert(entry.name, srv);
+    }
+    else
+    {
+      Txt txt;
+      static_cast<Record&>(txt) = entry.record;
+      txt.values = entry.values;
+      m_txt.insert(entry.name, txt);
+    }
+    stored = true;
+  }
+  QSet<QString> hosts;
+  for (const Srv& srv : std::as_const(m_srv))
+    hosts.insert(srv.target);
+  for (const Parsed& entry : parsed)
+  {
+    if (entry.type != TypeA || !hosts.contains(entry.name))
+      continue;
+    Address address;
+    static_cast<Record&>(address) = entry.record;
+    address.address = entry.address;
+    m_addresses.insert(entry.name, address);
+    stored = true;
+  }
+
+  // A new SRV target leaves the old address unreferenced.
+  const bool pruned = pruneUnreferenced();
+  if (changed)
+    *changed = stored || pruned;
   return true;
+}
+
+/////////////////////////////////////////////////////////////////////////////////////////
+bool MdnsCastCache::pruneUnreferenced()
+{
+  bool dropped = false;
+  auto dropIf = [&dropped](auto& map, auto unreferenced) {
+    for (auto it = map.begin(); it != map.end();)
+    {
+      if (unreferenced(it))
+      {
+        it = map.erase(it);
+        dropped = true;
+      }
+      else
+        ++it;
+    }
+  };
+  dropIf(m_srv, [this](auto it) { return !m_instances.contains(it.key()); });
+  dropIf(m_txt, [this](auto it) { return !m_instances.contains(it.key()); });
+  QSet<QString> hosts;
+  for (const Srv& srv : std::as_const(m_srv))
+    hosts.insert(srv.target);
+  dropIf(m_addresses, [&hosts](auto it) { return !hosts.contains(it.key()); });
+  return dropped;
 }
 
 /////////////////////////////////////////////////////////////////////////////////////////
@@ -350,7 +487,7 @@ QList<CastDevice> MdnsCastCache::devices() const
     if (device.id.isEmpty())
       device.id = it.key();
     if (device.name.isEmpty())
-      device.name = it.key().section('.', 0, 0);
+      device.name = splitName(it.key()).value(0);
     result << device;
   }
 
@@ -371,24 +508,79 @@ void MdnsCastCache::expire(const QDateTime& now)
   drop(m_srv);
   drop(m_txt);
   drop(m_addresses);
+  pruneUnreferenced();
+}
+
+namespace
+{
+// RFC 6762 section 7.1: a record with half its TTL or less left is no longer
+// a known answer, so responders refresh it.
+template<typename R>
+bool isFresh(const R& record, const QDateTime& now)
+{
+  return !record.goodbye && now.secsTo(record.expires()) * 2 > qint64(record.ttl);
+}
 }
 
 /////////////////////////////////////////////////////////////////////////////////////////
 QList<MdnsCastCache::KnownAnswer> MdnsCastCache::knownAnswers(const QDateTime& now) const
 {
-  // RFC 6762 section 7.1: list only records with more than half their TTL
-  // left, so responders still refresh the ones about to expire.
+  // An instance whose SRV, TXT or A record needs refreshing is left out too:
+  // listing its PTR would make the responder suppress the whole answer, and
+  // with it the additional records we need (sections 5.2 and 7.1).
+  QSet<QString> stale;
+  for (const Question& question : refreshQuestions(now))
+  {
+    if (question.type != TypeA)
+    {
+      stale.insert(question.name);
+      continue;
+    }
+    for (auto srv = m_srv.cbegin(); srv != m_srv.cend(); ++srv)
+    {
+      if (srv->target == question.name)
+        stale.insert(srv.key());
+    }
+  }
+
   QList<KnownAnswer> result;
   for (auto it = m_instances.cbegin(); it != m_instances.cend(); ++it)
   {
-    if (it->goodbye)
+    if (!isFresh(*it, now) || stale.contains(it.key()))
       continue;
-    const qint64 remaining = now.secsTo(it->expires());
-    if (remaining * 2 > qint64(it->ttl))
-      result << KnownAnswer{it.key(), quint32(remaining)};
+    result << KnownAnswer{it.key(), quint32(now.secsTo(it->expires()))};
   }
   std::sort(result.begin(), result.end(),
             [](const KnownAnswer& a, const KnownAnswer& b) { return a.instance < b.instance; });
+  return result;
+}
+
+/////////////////////////////////////////////////////////////////////////////////////////
+QList<MdnsCastCache::Question> MdnsCastCache::refreshQuestions(const QDateTime& now) const
+{
+  QList<Question> result;
+  QSet<QString> askedHosts;
+  QStringList instances = m_instances.keys();
+  instances.sort();
+  for (const QString& instance : instances)
+  {
+    if (m_instances.value(instance).goodbye)
+      continue;
+    const auto srv = m_srv.constFind(instance);
+    if (srv == m_srv.cend() || (!srv->goodbye && !isFresh(*srv, now)))
+      result << Question{instance, TypeSrv};
+    const auto txt = m_txt.constFind(instance);
+    if (txt == m_txt.cend() || (!txt->goodbye && !isFresh(*txt, now)))
+      result << Question{instance, TypeTxt};
+    if (srv == m_srv.cend() || srv->goodbye || askedHosts.contains(srv->target))
+      continue;
+    const auto address = m_addresses.constFind(srv->target);
+    if (address == m_addresses.cend() || (!address->goodbye && !isFresh(*address, now)))
+    {
+      askedHosts.insert(srv->target);
+      result << Question{srv->target, TypeA};
+    }
+  }
   return result;
 }
 
@@ -454,6 +646,10 @@ bool MdnsCastCache::coversOurQuery(const QByteArray& packet, const QDateTime& no
       asksForCast = true;
   }
   if (!asksForCast)
+    return false;
+
+  // Our own query would also ask for records that are due for refresh.
+  if (!refreshQuestions(now).isEmpty())
     return false;
 
   // Its known answers must all be ones we would list too: an answer we do
@@ -559,7 +755,8 @@ std::optional<CastDevice> CastDiscovery::device(const QString& id) const
 /////////////////////////////////////////////////////////////////////////////////////////
 void CastDiscovery::ingestForTesting(const QByteArray& packet)
 {
-  if (m_cache.ingest(packet))
+  bool changed = false;
+  if (m_cache.ingest(packet, QDateTime::currentDateTimeUtc(), false, &changed) && changed)
     publishIfChanged();
 }
 
@@ -745,7 +942,8 @@ void CastDiscovery::sendQuery(bool firstOfRound)
   if (m_mdnsSocket)
   {
     // QU on the first query of a round (section 5.4), never on retransmissions.
-    sendAll(m_mdnsSocket, MdnsCastCache::buildQueries(firstOfRound, m_cache.knownAnswers(now)));
+    sendAll(m_mdnsSocket, MdnsCastCache::buildQueries(firstOfRound, m_cache.knownAnswers(now),
+                                                      MdnsCastCache::MaxQuerySize, m_cache.refreshQuestions(now)));
   }
 
   // One-shot query from the private port: at the start of each round, and on
@@ -776,7 +974,9 @@ void CastDiscovery::readPending(QUdpSocket* socket)
     if (!legacy && !m_localAddresses.contains(sender) && m_cache.coversOurQuery(packet, now))
       covered = true;
 
-    changed = m_cache.ingest(packet, now, legacy) || changed;
+    bool packetChanged = false;
+    m_cache.ingest(packet, now, legacy, &packetChanged);
+    changed = changed || packetChanged;
   }
 
   if (covered && m_nextContinuous.isValid() && !m_firstOfRound)

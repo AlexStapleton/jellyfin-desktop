@@ -30,7 +30,7 @@ struct CastMessage
 class CastFrameReader
 {
 public:
-  void append(const QByteArray& data) { m_buffer.append(data); }
+  void append(const QByteArray& data);
 
   // Returns the next complete frame body, or nothing if more data is needed.
   // Sets `error` when the stream announces an oversized frame.
@@ -38,6 +38,7 @@ public:
 
 private:
   QByteArray m_buffer;
+  qsizetype m_offset = 0; // start of the first unread frame in m_buffer
 };
 
 #endif // CASTMESSAGE_H

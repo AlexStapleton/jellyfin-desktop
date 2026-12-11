@@ -24,6 +24,13 @@ CastComponent::CastComponent(QObject* parent) : ComponentBase(parent)
 {
   m_reconnectTimer.setSingleShot(true);
   connect(&m_reconnectTimer, &QTimer::timeout, this, &CastComponent::tryReconnect);
+
+  m_stableTimer.setSingleShot(true);
+  connect(&m_stableTimer, &QTimer::timeout, this, [this]() {
+    // The rejoined connection held: a later loss starts a new window.
+    if (m_session && m_session->isConnected())
+      stopReconnecting();
+  });
 }
 
 bool CastComponent::componentInitialize()
@@ -95,7 +102,16 @@ CastSession* CastComponent::startSession(const CastDevice& device, const QString
   connect(session, &CastSession::connected, this, [this, session, joinOnly]() {
     if (session != m_session)
       return;
-    stopReconnecting();
+    if (m_reconnectDeadline.isValid() && !m_resuming)
+    {
+      // Rejoined after a loss. Keep the give-up deadline until the connection
+      // has held for a while, so a receiver that drops right after every
+      // rejoin is not retried forever.
+      m_reconnectTimer.stop();
+      m_stableTimer.start(m_stableMs);
+    }
+    else
+      stopReconnecting();
     m_resuming = false;
     m_target = Target{session->device().id, session->device().name, session->appId(), session->sessionId()};
     qCInfo(castComponent) << "Cast session connected" << (joinOnly ? "(rejoined)" : "");
@@ -122,32 +138,36 @@ void CastComponent::onSessionEnded(CastSession* session, const QString& error)
 {
   m_session = nullptr;
   session->deleteLater();
+  m_stableTimer.stop();
   if (!session->sessionId().isEmpty())
     m_target.sessionId = session->sessionId();
 
+  // A lost connection, or a failed rejoin attempt: keep trying while the
+  // receiver may just be out of reach. A rejoin that drops again before it
+  // has held for ReconnectStableMs stays in the window of the first loss.
+  const QDateTime now = QDateTime::currentDateTimeUtc();
   const bool retrying = m_reconnectDeadline.isValid() || m_resuming;
-  if (retrying)
+  if (session->isRecoverable() && (retrying || session->wasConnected()))
   {
-    // A rejoin attempt failed. Keep trying only while the receiver may just
-    // be out of reach.
-    if (session->isRecoverable() && QDateTime::currentDateTimeUtc() < m_reconnectDeadline)
+    if (!m_reconnectDeadline.isValid())
     {
+      m_reconnectDeadline = now.addMSecs(m_giveUpMs);
+      m_reconnectDelayMs = 0;
+    }
+    if (now < m_reconnectDeadline)
+    {
+      if (session->wasConnected())
+      {
+        // An implicit disconnect: the TV may still be playing. Rejoin it.
+        qCWarning(castComponent) << "Lost the cast connection, reconnecting:" << error;
+        m_target = Target{session->device().id, session->device().name, session->appId(), session->sessionId()};
+        m_state = QStringLiteral("reconnecting");
+        emit sessionStateChanged(m_state, m_target.deviceId, m_target.deviceName, error);
+        m_discovery.refresh();
+      }
       scheduleReconnect();
       return;
     }
-  }
-  else if (session->isRecoverable() && session->wasConnected())
-  {
-    // An implicit disconnect: the TV may still be playing. Rejoin it.
-    qCWarning(castComponent) << "Lost the cast connection, reconnecting:" << error;
-    m_target = Target{session->device().id, session->device().name, session->appId(), session->sessionId()};
-    m_reconnectDeadline = QDateTime::currentDateTimeUtc().addMSecs(ReconnectGiveUpMs);
-    m_reconnectDelayMs = 0;
-    m_state = QStringLiteral("reconnecting");
-    emit sessionStateChanged(m_state, m_target.deviceId, m_target.deviceName, error);
-    m_discovery.refresh();
-    scheduleReconnect();
-    return;
   }
 
   stopReconnecting();
@@ -198,6 +218,7 @@ void CastComponent::tryReconnect()
 void CastComponent::stopReconnecting()
 {
   m_reconnectTimer.stop();
+  m_stableTimer.stop();
   m_reconnectDeadline = QDateTime();
   m_reconnectDelayMs = 0;
 }

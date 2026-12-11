@@ -29,6 +29,10 @@ public:
 
   void start();
 
+  // For tests: how long the session waits for any message before it gives
+  // up on the receiver (normally 30 s).
+  void setLivenessTimeoutForTesting(int ms) { m_liveness.setInterval(ms); }
+
   // Sends a JSON document to the receiver app. Returns false before the app is
   // connected, or when the message is too large.
   bool sendToApp(const QString& payload);

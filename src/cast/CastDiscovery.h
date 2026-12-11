@@ -33,10 +33,22 @@ struct CastDevice
 // do not fit (7.2), records are refreshed at 80, 85, 90 and 95 % of their TTL
 // plus up to 2 % (5.2), and another host's identical query can stand in for
 // ours (7.3).
+//
+// Only records of Cast receivers are kept: PTRs for the Cast service, the SRV
+// and TXT records of those instances, and the A records of their SRV targets.
+// Everything else on the LAN is ignored, so it cannot drive refresh queries.
+//
+// Names are kept in DNS presentation form: a dot or backslash inside a label
+// is escaped with a backslash, so an instance label such as "Mr. TV" survives
+// being written back into a query.
 class MdnsCastCache
 {
 public:
   static const QString ServiceName; // "_googlecast._tcp.local"
+  // TTLs above this are cut down to it: RFC 6762 section 10 recommends 75
+  // minutes for records other than host addresses. A record that claimed a
+  // day would otherwise outlive its receiver by that long.
+  static constexpr quint32 MaxTtl = 4500;
   // Largest query packet we build: fits a 1500-byte Ethernet MTU after the
   // IPv4 and UDP headers.
   static constexpr int MaxQuerySize = 1472;
@@ -52,19 +64,31 @@ public:
     quint32 remainingTtl = 0;
   };
 
+  // An extra question asked next to the PTR question, for a record of a
+  // known receiver that is due for refresh or missing.
+  struct Question
+  {
+    QString name;
+    quint16 type = 0;
+    bool operator==(const Question& other) const { return name == other.name && type == other.type; }
+  };
+
   // Builds a one-question PTR query for the Cast service. `unicastResponse`
   // sets the QU bit so responders can answer this socket directly.
   static QByteArray buildQuery(bool unicastResponse);
 
   // Builds the query with `known` in its answer section, split over as many
-  // packets as needed. Every packet but the last has the TC bit set.
+  // packets as needed. Every packet but the last has the TC bit set. The
+  // first packet asks the PTR question followed by `extraQuestions`.
   static QList<QByteArray> buildQueries(bool unicastResponse, const QList<KnownAnswer>& known,
-                                        int maxSize = MaxQuerySize);
+                                        int maxSize = MaxQuerySize,
+                                        const QList<Question>& extraQuestions = {});
 
   // Reads one mDNS packet. `legacy` marks answers to a query sent from a
-  // port other than 5353. Returns false if the packet is malformed.
+  // port other than 5353. Returns false if the packet is malformed. When
+  // given, `changed` is set to whether a Cast record was stored or dropped.
   bool ingest(const QByteArray& packet, const QDateTime& now = QDateTime::currentDateTimeUtc(),
-              bool legacy = false);
+              bool legacy = false, bool* changed = nullptr);
 
   // Devices with a known address and port, sorted by name.
   QList<CastDevice> devices() const;
@@ -72,8 +96,16 @@ public:
   // Drops records whose TTL has passed.
   void expire(const QDateTime& now = QDateTime::currentDateTimeUtc());
 
-  // PTR records to list as known answers in our next query.
+  // PTR records to list as known answers in our next query. An instance is
+  // left out while any of its SRV, TXT or A records is missing or has half
+  // its TTL or less left, so that responders send the whole set again
+  // (RFC 6762 sections 5.2 and 7.1).
   QList<KnownAnswer> knownAnswers(const QDateTime& now = QDateTime::currentDateTimeUtc()) const;
+
+  // SRV, TXT and A questions for records of known receivers that are missing
+  // or have half their TTL or less left. Asked next to the PTR question, so
+  // a record with a shorter TTL than its PTR is refreshed in time.
+  QList<Question> refreshQuestions(const QDateTime& now = QDateTime::currentDateTimeUtc()) const;
 
   // The earliest refresh point after `lastQuery` of any record we hold, or an
   // invalid time when there is none.
@@ -99,6 +131,9 @@ private:
 
   static Record makeRecord(const QDateTime& now, quint32 ttl, bool legacy, double jitter);
   QList<const Record*> allRecords() const;
+  // Drops SRV and TXT records of instances we no longer hold, and addresses
+  // no SRV record points at. Returns true if anything was dropped.
+  bool pruneUnreferenced();
 
   QHash<QString, Record> m_instances;    // PTR targets
   QHash<QString, Srv> m_srv;             // instance -> SRV
