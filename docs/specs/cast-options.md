@@ -178,3 +178,36 @@ own Chromecast player, `plugins/chromecastPlayer/plugin.js`):
   `SegmentContainer=mp4` to `ts` in the receiver's profile or request would
   do it, but needs a receiver or server change. Or remux the file, which
   rewrites its audio timestamps.
+
+## Which files fail to cast, and why (2026-12-11)
+
+How a file reaches the TV depends on what the TV's Jellyfin app says it can
+play (`deviceprofileBuilder.ts`, from `canDisplayType` on the device). The
+server picks one of three paths, shown in the log as `play_method`:
+
+1. **Direct play.** The TV fetches the file as it is. Only when the
+   container, video and audio all suit the TV, with audio of at most 2
+   channels (AC3/E-AC3 excepted, if the TV says it supports them).
+2. **Video copied, audio re-encoded** (`Transcode (v:direct a:aac)`). This is
+   the path for most films, because 5.1 AAC, DTS or TrueHD audio must become
+   stereo AAC. Video is copied into 6-second fMP4 pieces. The source's
+   timestamps pass straight through (`-copyts`), so a fault in the file
+   reaches the TV, which stops without an error message. Black Panther,
+   Minions and the Avatar film took this path; Black Panther stopped at the
+   same point in the film twice (above).
+3. **Video re-encoded.** Needed when the TV cannot play the video: HEVC, AV1
+   or VP9 it does not support, HDR on an SDR TV, a resolution, H.264 level or
+   bit depth above its limits, anamorphic video, a bitrate above the cast
+   limit, or picture-based subtitles (PGS, VobSub) that must be burned in.
+   On this server that uses the NVIDIA encoder (`-hwaccel cuda`,
+   `h264_nvenc`, `tonemap_cuda` for HDR).
+
+**1917 took path 3 and failed at once.** It is a 4K HDR HEVC Matroska file,
+so the server started a CUDA transcode with HDR tone mapping. ffmpeg exited
+with code 187 29 ms after starting, before it produced anything. The TV then
+waited about 35 s and reported a stop at 0 ms. ffmpeg failing that fast means
+it could not set up the conversion (for example the GPU, its driver, or the
+CUDA tone mapping filter), not that the file is bad. The reason is in that
+job's log under `/var/log/jellyfin/` (`FFmpeg.Transcode-*.log` at 11:40:49).
+If GPU transcoding is broken, every file that needs path 3 will fail to cast
+this way, while playing fine in Desktop, which plays the file directly.
