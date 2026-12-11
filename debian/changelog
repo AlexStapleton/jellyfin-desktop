@@ -1,3 +1,10 @@
+jellyfin-desktop (2.2.1-1) unstable; urgency=medium
+
+  * Chromecast: show the playing item and keep control after rejoining a
+    TV that is already playing (after a restart, reload or network drop)
+
+ -- Jellyfin Desktop fork <noreply@github.com>  Fri, 11 Dec 2026 23:00:00 +0000
+
 jellyfin-desktop (2.2.0-1) unstable; urgency=medium
 
   * Release 2.2.0 of the fork (github.com/AlexStapleton/jellyfin-desktop)
