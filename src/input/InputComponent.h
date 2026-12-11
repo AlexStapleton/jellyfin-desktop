@@ -102,6 +102,11 @@ public:
 
   void cancelAutoRepeat();
 
+  // Forget any key that is being held: stops auto-repeat and drops a pending long-press
+  // action. For when the matching key release can't arrive any more (input device
+  // removed, application lost focus).
+  void cancelHeldInput();
+
   // Whether holding a button may repeat this action. Only stepping actions
   // (navigation, seeking, volume, delays) repeat; toggles and anything unknown
   // happen once per press, so a held button can't flip fullscreen or

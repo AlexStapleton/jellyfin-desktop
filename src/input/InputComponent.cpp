@@ -1,4 +1,5 @@
 #include <QDebug>
+#include <QGuiApplication>
 #include <utility>
 #include "InputComponent.h"
 
@@ -42,6 +43,20 @@
 InputComponent::InputComponent(QObject* parent) : ComponentBase(parent)
 {
   m_mappings = new InputMapping(this);
+
+  // for auto-repeating inputs
+  //
+  m_autoRepeatTimer = new QTimer(this);
+  connect(m_autoRepeatTimer, &QTimer::timeout, this, [this]()
+  {
+    if (!m_autoRepeatActions.isEmpty())
+    {
+      qDebug() << "Emit input action (autorepeat):" << m_autoRepeatActions;
+      dispatchMappedActions(m_autoRepeatActions, /*forwardToWeb=*/true, /*repeating=*/true);
+    }
+
+    m_autoRepeatTimer->setInterval(AUTOREPEAT_MSEC);
+  });
 }
 
 ///////////////////////////////////////////////////////////////////////////////////////////////////
@@ -61,20 +76,6 @@ bool InputComponent::addInput(InputBase* base)
   //
   connect(base, &InputBase::receivedInput, this, &InputComponent::remapInput);
 
-  // for auto-repeating inputs
-  //
-  m_autoRepeatTimer = new QTimer(this);
-  connect(m_autoRepeatTimer, &QTimer::timeout, [=]()
-  {
-    if (!m_autoRepeatActions.isEmpty())
-    {
-      qDebug() << "Emit input action (autorepeat):" << m_autoRepeatActions;
-      dispatchMappedActions(m_autoRepeatActions, /*forwardToWeb=*/true, /*repeating=*/true);
-    }
-
-    m_autoRepeatTimer->setInterval(AUTOREPEAT_MSEC);
-  });
-
   return true;
 }
 
@@ -83,6 +84,17 @@ bool InputComponent::componentInitialize()
 {
   // load our input mappings
   m_mappings->loadMappings();
+
+  // A key held while the window loses focus (Alt-Tab) never sends its release to us, so
+  // the auto-repeat would run until the next key release.
+  if (qGuiApp)
+  {
+    connect(qGuiApp, &QGuiApplication::applicationStateChanged, this, [this](Qt::ApplicationState state)
+    {
+      if (state != Qt::ApplicationActive)
+        cancelHeldInput();
+    });
+  }
 
   addInput(&InputKeyboard::Get());
   addInput(new InputSocket(this));
@@ -356,4 +368,11 @@ void InputComponent::cancelAutoRepeat()
 {
   m_autoRepeatTimer->stop();
   m_autoRepeatActions.clear();
+}
+
+/////////////////////////////////////////////////////////////////////////////////////////
+void InputComponent::cancelHeldInput()
+{
+  cancelAutoRepeat();
+  m_currentLongPressAction.clear();
 }

@@ -12,12 +12,18 @@
 
 #include <climits>
 #include <cstdlib>
+#include <utility>
 
 ///////////////////////////////////////////////////////////////////////////////////////////////////
 bool InputSDLWorker::initialize()
 {
   // close if it was previously inited
   close();
+
+  {
+    QMutexLocker lock(&m_sleepMutex);
+    m_closing = false;
+  }
 
   // init SDL
   if (SDL_Init(SDL_INIT_JOYSTICK) < 0)
@@ -48,6 +54,11 @@ void InputSDLWorker::close()
     SDL_Event event;
     event.type = SDL_QUIT;
     SDL_PushEvent(&event);
+
+    // wake the polling loop so it sees SDL_QUIT right away
+    QMutexLocker lock(&m_sleepMutex);
+    m_closing = true;
+    m_sleepCondition.wakeAll();
   }
 }
 
@@ -97,6 +108,7 @@ void InputSDLWorker::run()
         {
           qInfo() << "SDL detected device was added.";
           refreshJoystickList();
+          emit devicesChanged();
           break;
         }
 
@@ -104,6 +116,7 @@ void InputSDLWorker::run()
         {
           qInfo() << "SDL detected device was removed.";
           refreshJoystickList();
+          emit devicesChanged();
           break;
         }
 
@@ -150,8 +163,6 @@ void InputSDLWorker::run()
           auto axis = event.jaxis.axis;
           auto value = event.jaxis.value;
 
-          qDebug() << "JoyAxisMotion:" << axis << value;
-
           // handle the Digital conversion of the analog axis
           if (std::abs(value) > 32768 / 2)
           {
@@ -176,31 +187,42 @@ void InputSDLWorker::run()
         }
         default:
         {
-          qWarning() << "Unhandled SDL event:" << event.type;
+          if (!m_loggedEventTypes.contains(event.type))
+          {
+            m_loggedEventTypes.insert(event.type);
+            qDebug() << "Unhandled SDL event:" << event.type;
+          }
           break;
         }
       }
     }
 
-    // make the poll time fixed to SDL_POLL_TIME
-    if (polltimer.elapsed() < SDL_POLL_TIME)
-      QThread::msleep(SDL_POLL_TIME - polltimer.elapsed());
+    // make the poll time fixed; poll rarely while no controller is open
+    qint64 pollTime = m_joysticks.isEmpty() ? SDL_IDLE_POLL_TIME : SDL_POLL_TIME;
+    qint64 remaining = pollTime - polltimer.elapsed();
+    if (remaining > 0)
+    {
+      QMutexLocker lock(&m_sleepMutex);
+      if (!m_closing)
+        m_sleepCondition.wait(&m_sleepMutex, static_cast<unsigned long>(remaining));
+    }
   }
 }
 
 //////////////////////////////////////////////////////////////////////////////////////////////////
 void InputSDLWorker::refreshJoystickList()
 {
-  // close all openned joysticks
-  SDLJoystickMapIterator it = m_joysticks.constBegin();
-  while (it != m_joysticks.constEnd())
-  {
-    if (SDL_JoystickGetAttached(m_joysticks[it.key()]))
-      SDL_JoystickClose(m_joysticks[it.key()]);
-    it++;
-  }
+  // close all openned joysticks, including detached ones: their handles must be
+  // closed too or they leak.
+  for (SDL_Joystick* joystick : std::as_const(m_joysticks))
+    SDL_JoystickClose(joystick);
 
   m_joysticks.clear();
+
+  // Held axes/hats belong to the old handles; their releases won't arrive.
+  // InputSDL cancels the matching auto-repeat on devicesChanged().
+  m_axisState.clear();
+  m_lastHat.clear();
 
   // list all the joysticks and open them
   int numJoysticks = SDL_NumJoysticks();
@@ -217,7 +239,6 @@ void InputSDLWorker::refreshJoystickList()
                   << SDL_JoystickNumButtons(joystick) << " buttons and " << SDL_JoystickNumAxes(joystick)
                   << "axes";
       m_joysticks[instanceid] = joystick;
-      m_axisState.clear();
     }
   }
 }
@@ -231,6 +252,12 @@ InputSDL::InputSDL(QObject* parent) : InputBase(parent)
 
   connect(this, &InputSDL::run, m_sdlworker, &InputSDLWorker::run);
   connect(m_sdlworker, &InputSDLWorker::receivedInput, this, &InputBase::receivedInput);
+  // Queued after any input the worker already sent, so a release that did arrive is
+  // processed first.
+  connect(m_sdlworker, &InputSDLWorker::devicesChanged, this, []()
+  {
+    InputComponent::Get().cancelHeldInput();
+  });
   m_thread->start();
 }
 

@@ -12,6 +12,9 @@
 #include <QThread>
 #include <QElapsedTimer>
 #include <QByteArray>
+#include <QMutex>
+#include <QSet>
+#include <QWaitCondition>
 #include <SDL.h>
 
 #include "input/InputComponent.h"
@@ -22,7 +25,10 @@ typedef SDLJoystickMap::const_iterator SDLJoystickMapIterator;
 typedef QMap<int, QElapsedTimer*> SDLTimeStampMap;
 typedef QMap<int, QElapsedTimer*>::const_iterator SDLTimeStampMapIterator;
 
+// Poll interval while a controller is open, and while none is (only hot-plug events
+// can arrive then, so there's no need to wake up often).
 #define SDL_POLL_TIME 50
+#define SDL_IDLE_POLL_TIME 500
 #define SDL_BUTTON_REPEAT_DELAY 500
 #define SDL_BUTTON_REPEAT_RATE 100
 
@@ -42,6 +48,9 @@ public slots:
 signals:
   void receivedInput(const QString& source, const QString& keycode, InputBase::InputkeyState keyState);
 
+  // A controller was added or removed; any key held on it won't send its release.
+  void devicesChanged();
+
 private:
   void refreshJoystickList();
   QString nameForId(SDL_JoystickID id);
@@ -51,6 +60,14 @@ private:
   // map axis to up = true or down = false
   QHash<quint8, bool> m_axisState;
   QString m_lastHat;
+
+  // SDL event types already reported as unhandled
+  QSet<quint32> m_loggedEventTypes;
+
+  // Lets close() wake the polling loop from its sleep.
+  QMutex m_sleepMutex;
+  QWaitCondition m_sleepCondition;
+  bool m_closing = false;
 };
 
 ///////////////////////////////////////////////////////////////////////////////////////////////////
