@@ -15,10 +15,12 @@ jobs:
         submodules: recursive
 
     - name: Install build dependencies from debian/control
+      # apt reads Build-Depends straight from ./debian/control, so the job
+      # no longer installs devscripts and equivs to build a dummy package.
       run: |
         sudo apt-get update
-        sudo apt-get install --yes devscripts equivs ninja-build lcov
-        sudo mk-build-deps -i -r -t "apt-get --yes" debian/control
+        sudo apt-get build-dep --yes --no-install-recommends ./
+        sudo apt-get install --yes --no-install-recommends ninja-build lcov
         # Runtime pieces for the smoke test (tests/smoke): Xvfb with Mesa's
         # software OpenGL, the xcb platform plugin, QtWebEngineProcess and
         # the QML modules the app imports (debian/control's Depends).
