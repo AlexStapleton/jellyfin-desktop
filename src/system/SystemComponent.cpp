@@ -8,6 +8,7 @@
 #include <QDir>
 #include <QFile>
 #include <QJsonObject>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QNetworkRequest>
 #include <QNetworkAccessManager>
@@ -723,14 +724,14 @@ void SystemComponent::checkForUpdates()
   }
 
   QNetworkAccessManager *manager = new QNetworkAccessManager(this);
-  // Qt 6 follows redirects on its own by default. We need to see the 302 from
-  // /releases/latest to /releases/tag/vX.Y.Z ourselves, so handle redirects manually.
-  manager->setRedirectPolicy(QNetworkRequest::ManualRedirectPolicy);
 
-  QUrl checkUrl("https://github.com/jellyfin/jellyfin-desktop/releases/latest");
+  // The REST API lists pre-releases too (the fork only publishes pre-releases, which
+  // /releases/latest skips). Newest first; the page decides whether it is newer.
+  QUrl checkUrl(QStringLiteral("https://api.github.com/repos/" UPDATE_REPOSITORY "/releases?per_page=10"));
   qDebug() << QString("Checking URL for updates: %1").arg(checkUrl.toString());
   QNetworkRequest req(checkUrl);
   req.setHeader(QNetworkRequest::UserAgentHeader, getUserAgent());
+  req.setRawHeader("Accept", "application/vnd.github+json");
 
   connect(manager, &QNetworkAccessManager::finished, this, &SystemComponent::updateInfoHandler);
   connect(manager, &QNetworkAccessManager::finished, manager, &QObject::deleteLater);
@@ -749,19 +750,33 @@ void SystemComponent::updateInfoHandler(QNetworkReply* reply)
     return;
   }
 
-  int statusCode = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
-  QUrl redirectUrl = reply->attribute(QNetworkRequest::RedirectionTargetAttribute).toUrl();
-  if (statusCode >= 300 && statusCode < 400 && redirectUrl.isValid())
+  const QString url = newestReleaseUrl(reply->readAll(), UPDATE_REPOSITORY);
+  if (url.isEmpty())
   {
-    // The Location header may be relative.
-    redirectUrl = reply->url().resolved(redirectUrl);
-    qDebug() << "Update check: latest release is" << redirectUrl.toString();
-    emit updateInfoEmitted(redirectUrl.toString());
+    qWarning() << "Update check: no published release found";
+    return;
   }
-  else
+  qDebug() << "Update check: newest release is" << url;
+  emit updateInfoEmitted(url);
+}
+
+/////////////////////////////////////////////////////////////////////////////////////////
+QString SystemComponent::newestReleaseUrl(const QByteArray& json, const QString& repository)
+{
+  // GitHub lists releases newest first. Skip drafts and anything whose page isn't on
+  // this repository's release pages: the URL ends up as a link the user can open.
+  const QString expectedPrefix = "https://github.com/" + repository + "/releases/tag/";
+  const QJsonArray releases = QJsonDocument::fromJson(json).array();
+  for (const QJsonValue& value : releases)
   {
-    qWarning() << "Update check: unexpected response" << statusCode << "from" << reply->url().toString();
+    const QJsonObject release = value.toObject();
+    if (release["draft"].toBool())
+      continue;
+    const QString url = release["html_url"].toString();
+    if (url.startsWith(expectedPrefix, Qt::CaseInsensitive) && url.size() > expectedPrefix.size())
+      return url;
   }
+  return QString();
 }
 
 /////////////////////////////////////////////////////////////////////////////////////////

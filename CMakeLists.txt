@@ -17,6 +17,15 @@ option(USE_STATIC_MPVQT "Build MpvQt from bundled submodule instead of using sys
 option(MACOS_LAUNCH_WRAPPER "Wrap macOS binary in a shell script to block DYLD_FRAMEWORK_PATH injection" OFF)
 option(COVERAGE "Gemerate test code coverage with gcov" OFF)
 
+# GitHub repository (owner/name) whose releases the update check offers. This fork
+# checks its own releases: upstream builds share the installer AppId, so being sent
+# to an upstream release would replace the fork with upstream.
+set(UPDATE_REPOSITORY "AlexStapleton/jellyfin-desktop" CACHE STRING "owner/name of the GitHub repository checked for updates")
+if (NOT UPDATE_REPOSITORY MATCHES "^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
+    message(FATAL_ERROR "UPDATE_REPOSITORY must look like owner/name, got '${UPDATE_REPOSITORY}'")
+endif()
+add_definitions(-DUPDATE_REPOSITORY="${UPDATE_REPOSITORY}")
+
 if (NOT CHECK_FOR_UPDATES)
     add_definitions(-DDISABLE_UPDATE_CHECK)
 endif()

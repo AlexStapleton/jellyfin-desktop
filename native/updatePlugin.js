@@ -5,7 +5,8 @@
 // with the same numbers, so "2.0.0" is newer than "2.0.0-dev".
 function compareVersions(a, b) {
     const parse = (v) => {
-        const m = /^v?(\d+(?:\.\d+)*)(?:-([0-9A-Za-z.]+))?$/.exec(String(v).trim());
+        // The suffix may itself contain hyphens: fork builds are "2.1.0-pre2-fork.3".
+        const m = /^v?(\d+(?:\.\d+)*)(?:-([0-9A-Za-z.-]+))?$/.exec(String(v).trim());
         if (!m) return null;
         return { nums: m[1].split('.').map(Number), pre: m[2] || '' };
     };
@@ -37,14 +38,13 @@ class updatePlugin {
                 // CORS (the web client runs on the server's origin), so there is nothing to do.
                 if (!url || url === "SSL_UNAVAILABLE") return;
 
-                // url is the redirect target of /releases/latest, e.g. .../releases/tag/v1.12.0
+                // url is the newest release's page, e.g. .../releases/tag/v2.1.0-pre2-fork.3
                 const tag = url.split("/").pop();
                 const version = tag.replace(/^v/, '');
                 const currentVersion = jmpInfo.version;
 
-                // Only offer versions that are actually newer than this build. "latest" on GitHub
-                // is the newest stable release, so pre-release and -dev builds are never sent to
-                // an older stable release and are offered the stable release once it passes them.
+                // Only offer versions that are actually newer than this build, so a build is
+                // never sent to an older release.
                 const cmp = compareVersions(version, currentVersion);
                 if (!(cmp > 0)) return;
 

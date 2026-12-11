@@ -18,6 +18,7 @@ private slots:
   void testExternalUrlSchemes_data();
   void testExternalUrlSchemes();
   void testCustomMpvOptions();
+  void testNewestReleaseUrl();
   void testPlaybackArtworkUrl_data();
   void testPlaybackArtworkUrl();
 };
@@ -240,6 +241,23 @@ void TestSystemComponent::testCustomMpvOptions()
                           "--input-commands", "include", "config-dir", "log-file", "stream-record", "o",
                           "screenshot-directory", "watch-later-dir", " load-scripts "})
     QVERIFY2(!PlayerComponent::isAllowedCustomMpvOption(bad), bad);
+}
+
+void TestSystemComponent::testNewestReleaseUrl()
+{
+  const QString repo = "Owner/app";
+  // Newest first, as the API returns them; drafts and foreign URLs are skipped.
+  const QByteArray json = R"([
+    {"draft": true,  "html_url": "https://github.com/Owner/app/releases/tag/untagged-1"},
+    {"draft": false, "html_url": "https://evil.test/Owner/app/releases/tag/v9"},
+    {"draft": false, "prerelease": true, "html_url": "https://github.com/Owner/app/releases/tag/v2.1.0-pre2-fork.3"},
+    {"draft": false, "html_url": "https://github.com/Owner/app/releases/tag/v2.1.0-pre2-fork.2"}
+  ])";
+  QCOMPARE(SystemComponent::newestReleaseUrl(json, repo),
+           QString("https://github.com/Owner/app/releases/tag/v2.1.0-pre2-fork.3"));
+  QCOMPARE(SystemComponent::newestReleaseUrl("[]", repo), QString());
+  QCOMPARE(SystemComponent::newestReleaseUrl("{\"message\": \"rate limited\"}", repo), QString());
+  QCOMPARE(SystemComponent::newestReleaseUrl("not json", repo), QString());
 }
 
 void TestSystemComponent::testPlaybackArtworkUrl_data()

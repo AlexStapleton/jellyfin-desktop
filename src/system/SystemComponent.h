@@ -61,6 +61,9 @@ public:
   // Only http(s) links with a host, and mailto:, may be handed to the desktop.
   static bool isAllowedExternalUrl(const QString& url);
 
+  // Page URL of the newest non-draft release in a GitHub releases API response, or empty.
+  static QString newestReleaseUrl(const QByteArray& json, const QString& repository);
+
   Q_INVOKABLE QString getNativeShellScript();
 
   Q_INVOKABLE void checkForUpdates();
