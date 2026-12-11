@@ -90,6 +90,9 @@ class desktopCastPlayer {
         this._deviceName = null;
         this._receiverVolume = { level: null, muted: false };
         this._pending = null; // { deviceId, resolve, reject, timer }
+        // True from 'connected' until the next 'idle': this player holds a
+        // session (or is switching receivers) and must be released on idle.
+        this._sessionActive = false;
         this._playNextAfterEnded = false;
 
         this._apiPromise = window.apiPromise.then((api) => {
@@ -273,7 +276,6 @@ class desktopCastPlayer {
     }
 
     _onSessionState(state, deviceId, deviceName, error) {
-        const wasConnected = this._state === 'connected' || this._state === 'reconnecting';
         const rejoining = this._state === 'reconnecting';
         this._state = state;
 
@@ -284,14 +286,27 @@ class desktopCastPlayer {
             return;
         }
 
+        if (state === 'connecting') {
+            if (this._sessionActive && deviceId !== this._deviceId) {
+                // Switching receivers: the native side dropped the previous
+                // one without an 'idle'. Report its playback as stopped and
+                // forget it, but stay the active player until the new
+                // receiver connects or fails.
+                this._endPlayback();
+                this._forgetSession();
+            }
+            return;
+        }
+
         if (state === 'connected') {
             this._deviceId = deviceId;
             this._deviceName = deviceName || this._deviceName;
+            this._sessionActive = true;
             if (!rejoining) {
                 this.lastPlayerData = null; // so the next report fires statechange
             }
 
-            this.sendMessage({ options: {}, command: 'Identify' });
+            this._command('Identify');
 
             const pending = this._pending;
             if (pending && pending.deviceId === deviceId) {
@@ -308,6 +323,8 @@ class desktopCastPlayer {
         }
 
         if (state === 'idle') {
+            const hadSession = this._sessionActive;
+            this._sessionActive = false;
             this._forgetSession();
             if (this._pending) {
                 this._failPending(error || 'session ended');
@@ -315,10 +332,8 @@ class desktopCastPlayer {
             this._deviceId = null;
             this._deviceName = null;
             this._receiverVolume = { level: null, muted: false };
-            if (wasConnected) {
-                if (this.lastPlayerData?.NowPlayingItem) {
-                    this._events.trigger(this, 'playbackstop', [this.getPlayerStateInternal()]);
-                }
+            if (hadSession) {
+                this._endPlayback();
                 this.lastPlayerData = {};
                 this._playbackManager.removeActivePlayer(PlayerName);
                 if (error) {
@@ -326,6 +341,14 @@ class desktopCastPlayer {
                 }
             }
         }
+    }
+
+    // Reports the receiver's current item as stopped, once.
+    _endPlayback() {
+        if (this.lastPlayerData?.NowPlayingItem) {
+            this._events.trigger(this, 'playbackstop', [this.getPlayerStateInternal()]);
+        }
+        this.lastPlayerData = null;
     }
 
     // ---- receiver -> sender ---------------------------------------------
@@ -420,6 +443,16 @@ class desktopCastPlayer {
     // ---- sender -> receiver ---------------------------------------------
 
     sendMessage(message) {
+        // Always a promise: a missing server connection rejects it instead of
+        // throwing at the caller.
+        try {
+            return this._sendMessage(message);
+        } catch (err) {
+            return Promise.reject(err);
+        }
+    }
+
+    _sendMessage(message) {
         let apiClient;
         if (message.options?.ServerId) {
             apiClient = this._connections.getApiClient(message.options.ServerId);
@@ -427,6 +460,9 @@ class desktopCastPlayer {
             apiClient = this._connections.getApiClient(message.options.items[0].ServerId);
         } else {
             apiClient = this._connections.currentApiClient();
+        }
+        if (!apiClient) {
+            return Promise.reject(new Error('no server connection'));
         }
 
         // A receiver cannot reach "localhost"; use the server's LAN address then.
@@ -466,9 +502,7 @@ class desktopCastPlayer {
     }
 
     _command(command, options = {}) {
-        return this.sendMessage({ options, command }).catch((err) => {
-            console.warn('[desktopCast] ' + command + ' failed', err);
-        });
+        return this._report(command, this.sendMessage({ options, command }));
     }
 
     async playWithCommand(options, command) {
@@ -522,10 +556,16 @@ class desktopCastPlayer {
         return this.playWithCommand({ items: [fetched] }, command);
     }
 
-    shuffle(item) { this._playFetched(item, 'Shuffle'); }
-    instantMix(item) { this._playFetched(item, 'InstantMix'); }
-    queue(options) { this.playWithCommand(options, 'PlayLast'); }
-    queueNext(options) { this.playWithCommand(options, 'PlayNext'); }
+    _report(command, promise) {
+        return promise.catch((err) => {
+            console.warn('[desktopCast] ' + command + ' failed', err);
+        });
+    }
+
+    shuffle(item) { return this._report('Shuffle', this._playFetched(item, 'Shuffle')); }
+    instantMix(item) { return this._report('InstantMix', this._playFetched(item, 'InstantMix')); }
+    queue(options) { return this._report('PlayLast', this.playWithCommand(options, 'PlayLast')); }
+    queueNext(options) { return this._report('PlayNext', this.playWithCommand(options, 'PlayNext')); }
 
     seek(position) {
         this._command('Seek', { position: parseInt(position, 10) / 10000000 });
