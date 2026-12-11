@@ -235,7 +235,11 @@ class inputPlugin {
 
                         updateQueueState();
 
-                        api.player.notifyRateChange(1.0);
+                        // The player already reported its rate (setPlaybackRate on start);
+                        // resuming must not reset it to normal speed.
+                        const rate = typeof player.getPlaybackRate === 'function'
+                            ? Number(player.getPlaybackRate()) : NaN;
+                        api.player.notifyRateChange(rate > 0 ? rate : 1.0);
 
                         if (this.durationCheckInterval) {
                             clearInterval(this.durationCheckInterval);
