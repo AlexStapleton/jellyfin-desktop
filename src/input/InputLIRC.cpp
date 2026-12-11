@@ -111,7 +111,17 @@ void InputLIRC::read(int handle)
       if ((repeatCount % 3) == 0)
       {
         bool up = command.endsWith("_LIRCUP");
-        emit receivedInput("LIRC", command, up ? InputBase::KeyUp : InputBase::KeyDown);
+        if (up)
+          m_seenReleaseEvents = true;
+
+        // Release events only come from lircd started with --release=_LIRCUP. Without
+        // them a KeyDown started the auto-repeat with nothing to stop it, so one press
+        // repeated forever. Until a release has been seen, report presses as single
+        // KeyPressed events; holding a button still repeats through LIRC's own repeats.
+        if (up)
+          emit receivedInput("LIRC", command, InputBase::KeyUp);
+        else
+          emit receivedInput("LIRC", command, m_seenReleaseEvents ? InputBase::KeyDown : InputBase::KeyPressed);
       }
     }
     else

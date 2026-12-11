@@ -164,6 +164,9 @@ bool InputCECWorker::openAdapter()
     else
     {
       qCritical() << "Opening device" << devices[0].strComName << "failed";
+      // Clear the port so checkAdapter() tries again on its next tick (the TV may be
+      // off or the port busy at startup); otherwise CEC stayed dead until a restart.
+      m_adapterPort.clear();
       ret = false;
     }
   }

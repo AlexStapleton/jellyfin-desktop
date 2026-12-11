@@ -1,6 +1,7 @@
 #include <QDBusConnection>
 #include <QDBusInterface>
 #include <QDBusReply>
+#include <QDBusMessage>
 
 #include "PowerComponentDBus.h"
 
@@ -34,16 +35,19 @@ bool PowerComponentDBus::callPowerMethod(QString method)
 
     if (iface.isValid())
     {
-      QDBusReply<bool> reply = iface.call(method, true);
+      // logind's PowerOff/Reboot/Suspend/Hibernate return nothing, so a typed
+      // QDBusReply<bool> was always "invalid" and success was reported as failure.
+      // Only an error reply means the call failed.
+      QDBusMessage reply = iface.call(method, true);
 
-      if (reply.isValid())
+      if (reply.type() != QDBusMessage::ErrorMessage)
       {
         return true;
       }
       else
       {
         qCritical() << "callPowerMethod : Error while calling" << method << ":"
-                     << reply.error().message();
+                     << reply.errorMessage();
         return false;
       }
     }

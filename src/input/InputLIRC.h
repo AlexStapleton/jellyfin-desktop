@@ -11,6 +11,7 @@ class InputLIRC : public InputBase
 private:
   QLocalSocket* socket;
   QSocketNotifier* socketNotifier;
+  bool m_seenReleaseEvents = false;  // lircd sends _LIRCUP release events
 
   bool connectToLIRC();
   void disconnectFromLIRC();
