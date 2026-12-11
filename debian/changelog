@@ -1,3 +1,12 @@
+jellyfin-desktop (2.1.0~pre2+fork5-1) unstable; urgency=medium
+
+  * Fork build of 2.1.0-pre2 (github.com/AlexStapleton/jellyfin-desktop),
+    release v2.1.0-pre2-fork.5
+  * Fix connecting to a server: the start page's move to the server was
+    taken for a link to another site and opened in the system browser
+
+ -- Jellyfin Desktop fork <noreply@github.com>  Fri, 11 Dec 2026 19:00:00 +0000
+
 jellyfin-desktop (2.1.0~pre2+fork4-1) unstable; urgency=medium
 
   * Fork build of 2.1.0-pre2 (github.com/AlexStapleton/jellyfin-desktop),

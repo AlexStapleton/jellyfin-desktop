@@ -14,7 +14,7 @@ on:
       tag:
         description: Release tag to create (must have docs/releases/<tag>.md)
         required: true
-        default: v2.1.0-pre2-fork.4
+        default: v2.1.0-pre2-fork.5
       prerelease:
         description: Mark as a pre-release
         type: boolean

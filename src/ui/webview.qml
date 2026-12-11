@@ -337,11 +337,26 @@ Window
     // Every page shown in this view gets the native bridge. A link in server content
     // (an item's homepage, an overview) must not take the view to another site, so
     // clicked links to a different origin open in the system browser instead.
+    //
+    // Chromium reports a script navigation (window.location = ...) as a clicked link too.
+    // The bundled server chooser (qrc:) moves to the server that way, so pages bundled with
+    // the app are exempt: their only navigation is to the server the user chose.
+    function isBundledPage(url)
+    {
+      return String(url).toLowerCase().indexOf("qrc:") === 0;
+    }
+
+    function opensInSystemBrowser(navigationType, isMainFrame, targetUrl, currentUrl)
+    {
+      return isMainFrame &&
+             navigationType === WebEngineNavigationRequest.LinkClickedNavigation &&
+             !isBundledPage(currentUrl) &&
+             originOf(targetUrl) !== originOf(currentUrl);
+    }
+
     onNavigationRequested: function(request)
     {
-      if (request.isMainFrame &&
-          request.navigationType === WebEngineNavigationRequest.LinkClickedNavigation &&
-          originOf(request.url) !== originOf(web.url))
+      if (opensInSystemBrowser(request.navigationType, request.isMainFrame, request.url, web.url))
       {
         console.log("Opening link to another site in the system browser");
         request.reject();
