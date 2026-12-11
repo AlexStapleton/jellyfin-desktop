@@ -43,7 +43,7 @@ What **Update now** / **Download and install** does (`src/system/Updater.cpp`, `
 
 The checksum guards against a broken or swapped download, not against a compromised GitHub account or release: the files are not code-signed. In silent mode the installer's questions take their default: the Visual C++ runtime question answers No (the bundled DLLs are used), and a silent uninstall keeps user data.
 
-Only builds that contain the updater (after 2.2.1) can update themselves; 2.2.1 and older show the pop-up and open the release page. The Windows CI build checks the silent upgrade: it installs the installer per user, runs it again with the updater's arguments, and checks that it upgrades in place and starts the app again.
+Only builds that contain the updater (after 2.2.1) can update themselves; 2.2.1 and older show the pop-up and open the release page. The Windows CI build checks the silent upgrade: it installs the installer per user, runs it again with the updater's arguments, and checks that it upgrades in place and starts the app again. The check waits for the installer process alone: `Start-Process -Wait` would also wait for the relaunched app and never return.
 
 ## Updating libmpv
 
