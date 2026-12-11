@@ -24,11 +24,18 @@ endforeach(BIN ${BINS})
 set(ENV{DYLD_LIBRARY_PATH} @QTROOT@/lib:${brew_qt_lib}:${brew_lib}:@DEPENDENCY_ROOT@/lib)
 set(ENV{DYLD_FRAMEWORK_PATH} @QTROOT@/lib:${brew_qt_lib}:${brew_lib}:@DEPENDENCY_ROOT@/lib)
 
+file(REMOVE "${app}/Contents/Resources/qt.conf")
+# macdeployqt logs "ERROR:" lines on CI for unresolved optional plugin deps
+# (SQL drivers, QtSerialPort); those are expected not to change its exit code.
+# If they ever do, this check is what needs revisiting, not the build.
 execute_process(
-  COMMAND ${CMAKE_COMMAND} -E remove "${app}/Contents/Resources/qt.conf"
   COMMAND "@QTROOT@/bin/macdeployqt" ${args}
   WORKING_DIRECTORY "@QTROOT@/bin"
+  RESULT_VARIABLE macdeployqt_result
 )
+if(NOT macdeployqt_result EQUAL 0)
+  message(FATAL_ERROR "macdeployqt failed: ${macdeployqt_result}")
+endif()
 
 #
 # fix_install_names: Fix library paths for bundled dylibs/sos

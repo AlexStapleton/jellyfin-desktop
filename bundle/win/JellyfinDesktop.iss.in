@@ -13,8 +13,29 @@
 #define MyAppGUID "{{a78bea4a-5bd0-4aa3-bdf3-579b4f58a921}"
 #define DeployPath "@CMAKE_INSTALL_PREFIX@"
 
+; Version of the bundled vcruntime140.dll (copied from the build machine's MSVC
+; redist into redist\). An installed system runtime is only trusted when it is
+; at least this new; see HasSystemVCRuntime.
+#define VCRuntimeFile AddBackslash(DeployPath) + "redist\vcruntime140.dll"
+#if !FileExists(VCRuntimeFile)
+  #error Bundled redist\vcruntime140.dll not found; the VC runtime DLLs must be in deps\vcruntime
+#endif
+#define VCRtMajor 0
+#define VCRtMinor 0
+#define VCRtRev 0
+#define VCRtBuild 0
+#expr GetVersionComponents(VCRuntimeFile, VCRtMajor, VCRtMinor, VCRtRev, VCRtBuild)
+#if VCRtMajor == 0
+  #error Could not read the version of the bundled vcruntime140.dll
+#endif
+
 [Setup]
 ; NOTE: The value of AppId uniquely identifies this application.
+; Fork builds deliberately keep upstream's AppId even though their version
+; carries a suffix (e.g. 2.1.0-pre2-fork.3): changing it would stop new
+; installers from upgrading existing installs and leave two entries in
+; Programs and Features. The trade-off is that a fork installer and an upstream
+; installer replace each other's install.
 AppId={#MyAppGUID}
 AppName={#MyAppName}
 AppVersion={#MyAppVersion}
@@ -37,7 +58,7 @@ OutputDir=.
 OutputBaseFilename=JellyfinDesktop-{#MyAppVersion}-windows-x64
 SetupIconFile=@PROJECT_SOURCE_DIR@/bundle/win/jellyfin.ico
 UninstallDisplayIcon={app}\{#MyAppExeName}
-Compression=lzma2/ultra64
+Compression=@INNO_COMPRESSION@
 SolidCompression=yes
 WizardStyle=modern
 WizardImageFile=@PROJECT_SOURCE_DIR@/bundle/win/wizard-image.png
@@ -80,9 +101,47 @@ var
   InstallVCRedist: Boolean;
   UseBundledRuntime: Boolean;
 
-function HasSystemVCRuntime: Boolean;
+const
+  VCRuntimeKey = 'SOFTWARE\Microsoft\VisualStudio\14.0\VC\Runtimes\x64';
+
+// Reads the x64 VC++ runtime version that vc_redist records in the registry.
+// The x64 redist writes to the 32-bit view on some versions, so try both.
+function GetSystemVCRuntimeVersion(RootKey: Integer; var Major, Minor, Bld: Cardinal): Boolean;
+var
+  Installed: Cardinal;
 begin
-  Result := FileExists(ExpandConstant('{sys}\vcruntime140.dll'));
+  Result := False;
+  if not RegQueryDWordValue(RootKey, VCRuntimeKey, 'Installed', Installed) then Exit;
+  if Installed <> 1 then Exit;
+  if not RegQueryDWordValue(RootKey, VCRuntimeKey, 'Major', Major) then Exit;
+  if not RegQueryDWordValue(RootKey, VCRuntimeKey, 'Minor', Minor) then Exit;
+  if not RegQueryDWordValue(RootKey, VCRuntimeKey, 'Bld', Bld) then Exit;
+  Result := True;
+end;
+
+// True only when an installed VC++ runtime is at least as new as the bundled one
+// ({#VCRtMajor}.{#VCRtMinor}.{#VCRtRev}). The app is built with the toolset that
+// matches the bundled DLLs, and an older system runtime can crash it.
+function HasSystemVCRuntime: Boolean;
+var
+  Major, Minor, Bld: Cardinal;
+begin
+  Result := False;
+  if not FileExists(ExpandConstant('{sys}\vcruntime140.dll')) then Exit;
+  if not GetSystemVCRuntimeVersion(HKLM64, Major, Minor, Bld) then
+    if not GetSystemVCRuntimeVersion(HKLM32, Major, Minor, Bld) then
+    begin
+      Log('No VC++ runtime version found in the registry');
+      Exit;
+    end;
+  Log('System VC++ runtime ' + IntToStr(Major) + '.' + IntToStr(Minor) + '.' + IntToStr(Bld) +
+      ', bundled {#VCRtMajor}.{#VCRtMinor}.{#VCRtRev}');
+  if Major <> {#VCRtMajor} then
+    Result := Major > {#VCRtMajor}
+  else if Minor <> {#VCRtMinor} then
+    Result := Minor > {#VCRtMinor}
+  else
+    Result := Bld >= {#VCRtRev};
 end;
 
 function NeedsBundledRuntime: Boolean;
@@ -126,7 +185,7 @@ begin
   if IsAdmin then
   begin
     // Offer to install VCRedist system-wide
-    if MsgBox('Visual C++ Redistributable is not installed.' + #13#10 + #13#10 +
+    if MsgBox('Visual C++ Redistributable is not installed or is older than this app needs.' + #13#10 + #13#10 +
               'Would you like to install it system-wide?' + #13#10 +
               '(Recommended - receives security updates via Windows Update)' + #13#10 + #13#10 +
               'If you choose No, bundled runtime libraries will be used instead.',

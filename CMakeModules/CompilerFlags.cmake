@@ -25,7 +25,9 @@ enable_if_supported(COMPILER_FLAGS_THIRD_PARTY "-Wno-shorten-64-to-32")
 enable_if_supported(COMPILER_FLAGS_THIRD_PARTY "/wd4244")
 enable_if_supported(COMPILER_FLAGS_THIRD_PARTY "/wd4267")
 
-enable_if_links(LINK_FLAGS_RELEASE "-flto")
+# -flto used to be added here for the link step only. Without -flto at compile
+# time it did nothing, and turning on real LTO (INTERPROCEDURAL_OPTIMIZATION)
+# has not been tested with MSVC, so it is left off.
 
 set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} ${COMPILER_FLAGS}")
 set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} ${COMPILER_FLAGS}")

@@ -16,6 +16,10 @@ endif()
 
 message(STATUS "Found Inno Setup: ${ISCC}")
 
+# Inno Setup Compression= value. CI preview builds pass lzma2/fast to save a few
+# minutes; release builds keep the default.
+set(INNO_COMPRESSION "lzma2/ultra64" CACHE STRING "Inno Setup Compression setting for the installer")
+
 # Configure the Inno Setup script with version and paths
 configure_file(
   ${PROJECT_SOURCE_DIR}/bundle/win/JellyfinDesktop.iss.in

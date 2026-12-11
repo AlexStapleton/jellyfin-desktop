@@ -25,7 +25,11 @@ foreach(f ${ALL_FILES})
 endforeach()
 
 # Copy runtime DLLs to root (for portable use)
+# CI puts the runtime in <source>/deps; dev/windows/setup.bat uses dev/windows/deps.
 set(VCRUNTIME_DIR "${PROJECT_SOURCE_DIR}/deps/vcruntime")
+if(NOT EXISTS "${VCRUNTIME_DIR}" AND EXISTS "${PROJECT_SOURCE_DIR}/dev/windows/deps/vcruntime")
+  set(VCRUNTIME_DIR "${PROJECT_SOURCE_DIR}/dev/windows/deps/vcruntime")
+endif()
 if(EXISTS "${VCRUNTIME_DIR}")
   file(GLOB RUNTIME_DLLS "${VCRUNTIME_DIR}/*.dll")
   foreach(dll ${RUNTIME_DLLS})

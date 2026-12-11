@@ -13,6 +13,15 @@ if(NOT WINDEPLOYQT_RESULT EQUAL 0)
   message(FATAL_ERROR "windeployqt failed with exit code: ${WINDEPLOYQT_RESULT}")
 endif()
 
+# Drop plugins the app never uses:
+# - qmltooling/qmldbg_*: QML debugger/profiler, only loaded with -qmljsdebugger.
+# - position/qtposition_nmea.dll: needs Qt6SerialPort.dll, which is not shipped,
+#   so it cannot load. The other position plugins stay for WebEngine geolocation.
+# opengl32sw.dll (software OpenGL) is kept: Qt falls back to it on machines
+# without a working OpenGL driver (VMs, remote desktop).
+file(REMOVE_RECURSE "${CMAKE_INSTALL_PREFIX}/qmltooling")
+file(REMOVE "${CMAKE_INSTALL_PREFIX}/position/qtposition_nmea.dll")
+
 # windeployqt may miss Qt6Xml.dll - copy explicitly
 file(INSTALL "${QTROOT}/bin/Qt6Xml.dll" DESTINATION "${CMAKE_INSTALL_PREFIX}")
 
@@ -60,9 +69,14 @@ else()
   message(STATUS "Not using separate ANGLE deps")
 endif()
 
-# Bundle MSVC runtime DLLs (pre-extracted by setup-windows.bat)
-set(VCRUNTIME_DIR "@PROJECT_SOURCE_DIR@/deps/vcruntime")
-set(VCREDIST_EXE "@PROJECT_SOURCE_DIR@/deps/vc_redist.x64.exe")
+# Bundle MSVC runtime DLLs. CI puts them in <source>/deps; dev/windows/setup.bat
+# extracts them to dev/windows/deps.
+set(WIN_DEPS_DIR "@PROJECT_SOURCE_DIR@/deps")
+if(NOT EXISTS "${WIN_DEPS_DIR}/vcruntime" AND EXISTS "@PROJECT_SOURCE_DIR@/dev/windows/deps/vcruntime")
+  set(WIN_DEPS_DIR "@PROJECT_SOURCE_DIR@/dev/windows/deps")
+endif()
+set(VCRUNTIME_DIR "${WIN_DEPS_DIR}/vcruntime")
+set(VCREDIST_EXE "${WIN_DEPS_DIR}/vc_redist.x64.exe")
 
 if(EXISTS "${VCRUNTIME_DIR}" AND EXISTS "${VCREDIST_EXE}")
   # Copy runtime DLLs to redist subfolder
@@ -78,14 +92,22 @@ if(EXISTS "${VCRUNTIME_DIR}" AND EXISTS "${VCREDIST_EXE}")
   file(INSTALL "${VCREDIST_EXE}" DESTINATION "${CMAKE_INSTALL_PREFIX}")
   message(STATUS "Bundled VCRedist installer: vc_redist.x64.exe")
 else()
-  message(WARNING "VCRuntime DLLs not found. Run setup-windows.bat first.")
+  message(WARNING "VCRuntime DLLs not found in ${WIN_DEPS_DIR}. Run dev/windows/setup.bat first.")
 endif()
 
 if(@DO_SIGN@)
+  # CODE_SIGN=ON expects a signing script at scripts/WindowsSign.cmd taking the
+  # file to sign. The repository does not ship one.
+  set(SIGN_SCRIPT "${PROJECT_SOURCE_DIR}/scripts/WindowsSign.cmd")
+  if(NOT EXISTS "${SIGN_SCRIPT}")
+    message(FATAL_ERROR "CODE_SIGN is ON but ${SIGN_SCRIPT} does not exist")
+  endif()
   file(GLOB_RECURSE EXES ${CMAKE_INSTALL_PREFIX}/*.exe ${CMAKE_INSTALL_PREFIX}/*.dll)
-  set(ENV{errorlevel} 1)
   foreach(e ${EXES})
-    message("-- Signing: ${PROJECT_SOURCE_DIR}/scripts/WindowsSign.cmd ${e}")
-    execute_process(COMMAND ${PROJECT_SOURCE_DIR}/scripts/WindowsSign.cmd "${e}" RESULT_VARIABLE RES)
+    message("-- Signing: ${SIGN_SCRIPT} ${e}")
+    execute_process(COMMAND "${SIGN_SCRIPT}" "${e}" RESULT_VARIABLE RES)
+    if(NOT RES EQUAL 0)
+      message(FATAL_ERROR "Signing ${e} failed: ${RES}")
+    endif()
   endforeach()
 endif()
