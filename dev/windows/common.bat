@@ -5,6 +5,12 @@ REM Sourced by other scripts
 set QT_VERSION=6.9.3
 REM Keep in sync with .github/workflows/build-windows.yml
 set MPV_VERSION=20261108-git-55d3feb45c
+REM SHA-256 of mpv-dev-x86_64-v3 / mpv-dev-x86_64 for MPV_VERSION. Update together
+REM with MPV_VERSION and the MPV_SHA256_* values in build-windows.yml.
+set MPV_SHA256_X86_64_V3=821a0b08b2424c8bb5972f3a5fc3be42c377a8646f815b55f42f1f0b125ad821
+set MPV_SHA256_X86_64=7c147cb7ceaba717414e782ef4398de728f679db6e86daaa8aeb175670cb7994
+REM SHA-256 of wix311-binaries.zip (WiX 3.11.1, used only for dark.exe)
+set WIX_SHA256=37f0a533b0978a454efb5dc3bd3598becf9660aaf4287e55bf68ca6b527d051d
 set SCRIPT_DIR=%~dp0
 for %%i in ("%SCRIPT_DIR%\..\..") do set "PROJECT_ROOT=%%~fi"
 set DEPS_DIR=%SCRIPT_DIR%deps

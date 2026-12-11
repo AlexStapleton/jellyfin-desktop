@@ -64,11 +64,14 @@ if not exist "!DEPS_DIR!\mpv\libmpv-2.dll" (
     echo Downloading libmpv...
     if exist "!DEPS_DIR!\mpv" rmdir /s /q "!DEPS_DIR!\mpv"
     if exist "!DEPS_DIR!\mpv_tmp" rmdir /s /q "!DEPS_DIR!\mpv_tmp"
-    curl -L "https://sourceforge.net/projects/mpv-player-windows/files/libmpv/mpv-dev-x86_64-v3-!MPV_VERSION!.7z/download" -o "!DEPS_DIR!\mpv.7z"
+    curl -fL "https://sourceforge.net/projects/mpv-player-windows/files/libmpv/mpv-dev-x86_64-v3-!MPV_VERSION!.7z/download" -o "!DEPS_DIR!\mpv.7z"
     if errorlevel 1 (
         echo ERROR: Failed to download libmpv
     ) else (
-        if not exist "!SEVENZIP!" (
+        call :verify_sha256 "!DEPS_DIR!\mpv.7z" "!MPV_SHA256_X86_64_V3!"
+        if errorlevel 1 (
+            del "!DEPS_DIR!\mpv.7z"
+        ) else if not exist "!SEVENZIP!" (
             echo ERROR: 7-Zip not found. Please install 7-Zip and re-run setup.
         ) else (
         "!SEVENZIP!" x "!DEPS_DIR!\mpv.7z" -o"!DEPS_DIR!\mpv_tmp" -y
@@ -103,11 +106,14 @@ if not exist "!DEPS_DIR!\mpv\libmpv-2.dll" (
 echo [10/14] Downloading libmpv fallback (non-AVX2)...
 if not exist "!DEPS_DIR!\mpv-fallback\libmpv-2.dll" (
     if exist "!DEPS_DIR!\mpv-fallback-tmp" rmdir /s /q "!DEPS_DIR!\mpv-fallback-tmp"
-    curl -L "https://sourceforge.net/projects/mpv-player-windows/files/libmpv/mpv-dev-x86_64-!MPV_VERSION!.7z/download" -o "!DEPS_DIR!\mpv-fallback.7z"
+    curl -fL "https://sourceforge.net/projects/mpv-player-windows/files/libmpv/mpv-dev-x86_64-!MPV_VERSION!.7z/download" -o "!DEPS_DIR!\mpv-fallback.7z"
     if errorlevel 1 (
         echo ERROR: Failed to download libmpv fallback
     ) else (
-        if not exist "!SEVENZIP!" (
+        call :verify_sha256 "!DEPS_DIR!\mpv-fallback.7z" "!MPV_SHA256_X86_64!"
+        if errorlevel 1 (
+            del "!DEPS_DIR!\mpv-fallback.7z"
+        ) else if not exist "!SEVENZIP!" (
             echo ERROR: 7-Zip not found. Please install 7-Zip and re-run setup.
         ) else (
         "!SEVENZIP!" x "!DEPS_DIR!\mpv-fallback.7z" -o"!DEPS_DIR!\mpv-fallback-tmp" -y
@@ -140,13 +146,22 @@ if not exist "!DEPS_DIR!\mpv-fallback\libmpv-2.dll" (
 echo [11/14] Downloading VCRedist and WiX tools...
 if not exist "!DEPS_DIR!\vc_redist.x64.exe" (
     echo Downloading vc_redist.x64.exe...
-    curl -L -o "!DEPS_DIR!\vc_redist.x64.exe" https://aka.ms/vs/17/release/vc_redist.x64.exe
+    curl -fL -o "!DEPS_DIR!\vc_redist.x64.exe" https://aka.ms/vs/17/release/vc_redist.x64.exe
+    REM aka.ms always serves the latest build, so check the Microsoft signature instead of a hash
+    powershell -NoProfile -Command "$s = Get-AuthenticodeSignature -LiteralPath '!DEPS_DIR!\vc_redist.x64.exe'; if ($s.Status -ne 'Valid' -or $s.SignerCertificate.Subject -notmatch 'O=Microsoft Corporation(,|$)') { exit 1 }"
+    if errorlevel 1 (
+        echo ERROR: vc_redist.x64.exe is not validly signed by Microsoft; deleting it
+        del "!DEPS_DIR!\vc_redist.x64.exe"
+    )
 )
 if not exist "!DEPS_DIR!\wix" (
     echo Downloading WiX tools...
-    curl -L -o "!DEPS_DIR!\wix.zip" https://github.com/wixtoolset/wix3/releases/download/wix3111rtm/wix311-binaries.zip
-    mkdir "!DEPS_DIR!\wix"
-    !SEVENZIP! x -y "!DEPS_DIR!\wix.zip" -o"!DEPS_DIR!\wix"
+    curl -fL -o "!DEPS_DIR!\wix.zip" https://github.com/wixtoolset/wix3/releases/download/wix3111rtm/wix311-binaries.zip
+    call :verify_sha256 "!DEPS_DIR!\wix.zip" "!WIX_SHA256!"
+    if not errorlevel 1 (
+        mkdir "!DEPS_DIR!\wix"
+        "!SEVENZIP!" x -y "!DEPS_DIR!\wix.zip" -o"!DEPS_DIR!\wix"
+    )
     del "!DEPS_DIR!\wix.zip"
 )
 
@@ -205,3 +220,19 @@ powershell -Command "(Get-Content '!SCRIPT_DIR!..\CMakePresets.json.in' -Raw) -r
 echo.
 echo Setup complete. Restart terminal to refresh PATH, then run build.bat
 endlocal
+goto :eof
+
+REM === verify_sha256 <file> <expected-sha256> ===
+REM Sets errorlevel 1 and prints both hashes when the file does not match.
+:verify_sha256
+set "ACTUAL_SHA256="
+for /f "usebackq delims=" %%h in (`powershell -NoProfile -Command "(Get-FileHash -Algorithm SHA256 -LiteralPath '%~1').Hash"`) do set "ACTUAL_SHA256=%%h"
+if /i "!ACTUAL_SHA256!"=="%~2" (
+    echo SHA-256 OK: %~nx1
+    exit /b 0
+)
+echo ERROR: SHA-256 mismatch for %~1
+echo   expected: %~2
+echo   actual:   !ACTUAL_SHA256!
+echo   If MPV_VERSION changed, update the MPV_SHA256_* values in common.bat.
+exit /b 1

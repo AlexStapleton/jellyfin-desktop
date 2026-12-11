@@ -25,14 +25,17 @@ jobs:
       with:
         submodules: recursive
     - name: Install Qt
-      uses: jurplel/install-qt-action@v4
+      # Pinned to the commit GitHub resolved v4 to (see build-windows.yml).
+      uses: jurplel/install-qt-action@b344308e4483fc892e0d27b3cd1b173ebdd95f06 # v4
       with:
         version: '6.11.3'
         arch: clang_64
         modules: 'qtwebengine qtwebchannel qtpositioning'
+        cache: true
     - name: Install dependencies
+      # No explicit `brew update`: `brew install` auto-updates Homebrew itself
+      # when its metadata is stale, so this only saved a redundant fetch.
       run: |
-        brew update
         brew install mpv
     - name: Release build
       run: |

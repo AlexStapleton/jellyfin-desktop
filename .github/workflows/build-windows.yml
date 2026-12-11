@@ -3,12 +3,28 @@ name: build-windows
 env:
   # Keep in sync with dev/windows/common.bat
   MPV_VERSION: "20261108-git-55d3feb45c"
+  # SHA-256 of the libmpv archives for MPV_VERSION (mpv-dev-<arch>-<MPV_VERSION>.7z
+  # from sourceforge.net/projects/mpv-player-windows/files/libmpv/). The download
+  # fails unless the archive matches, so these must change together with
+  # MPV_VERSION (here and in dev/windows/common.bat); see docs/releases/README.md.
+  # Recorded 2026-12-11 by downloading both archives and cross-checked: the
+  # libmpv-2.dll inside each is byte-identical to libmpv-2.dll (x86_64-v3) and
+  # libmpv-fallback.dll (x86_64) in the v2.1.0-pre2-fork.2 portable ZIP.
+  MPV_SHA256_X86_64_V3: "821a0b08b2424c8bb5972f3a5fc3be42c377a8646f815b55f42f1f0b125ad821"
+  MPV_SHA256_X86_64: "7c147cb7ceaba717414e782ef4398de728f679db6e86daaa8aeb175670cb7994"
   # using older version due to severe memory leak
   # https://qt-project.atlassian.net/browse/QTBUG-141377
   QT_VERSION: "6.9.3"
 
 on:
   workflow_call:
+    inputs:
+      version_suffix:
+        description: >-
+          Appended to the version in VERSION for the app, installer and file
+          names (for example -fork.3). Empty for ordinary CI builds.
+        type: string
+        default: ''
   workflow_dispatch:
   push:
     branches:
@@ -16,7 +32,32 @@ on:
       - 'claude/**'
 
 jobs:
+  # claude/** branches are usually pushed together with master at the same
+  # commit, which built Windows twice. For a claude/** push, wait briefly and
+  # skip the build when master already points at this commit: the master push
+  # builds it. Any error here falls through to a normal build.
+  dedupe:
+    if: github.workflow == 'build-windows' && github.event_name == 'push' && github.ref != 'refs/heads/master'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      skip: ${{ steps.check.outputs.skip }}
+    steps:
+    - id: check
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        sleep 45
+        master="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/master" --jq .object.sha || true)"
+        if [[ "$master" == "$GITHUB_SHA" ]]; then
+          echo "::notice::master is at $GITHUB_SHA; its push builds this commit, skipping."
+          echo "skip=true" >> "$GITHUB_OUTPUT"
+        fi
+
   build:
+    needs: dedupe
+    if: ${{ !cancelled() && needs.dedupe.outputs.skip != 'true' }}
     strategy:
       fail-fast: false
       matrix:
@@ -42,19 +83,41 @@ jobs:
       with:
         submodules: recursive
     - name: Install Qt 6
-      uses: jurplel/install-qt-action@v4
+      # Pinned to the commit GitHub resolved v4 to in run 48734585889.
+      uses: jurplel/install-qt-action@b344308e4483fc892e0d27b3cd1b173ebdd95f06 # v4
       with:
         version: "${{ env.QT_VERSION }}"
         arch: "${{ matrix.qt_arch }}"
         modules: "qtwebengine qtwebchannel qtpositioning"
+        cache: true
     - name: Install Inno Setup
+      # windows-latest already ships Inno Setup (6.7.1 as of 2026-12), so this is
+      # normally a no-op. Not pinned with --version: choco refuses to downgrade
+      # when the image has a newer one, which would break the build.
       run: |
         choco install innosetup -y
       shell: powershell
     - name: Install dependencies
       run: |
+        set -euo pipefail
+        # Print the pinned SHA-256 for an mpv archive arch (see MPV_SHA256_* above).
+        mpv_sha256() {
+          case "$1" in
+            x86_64-v3) echo "$MPV_SHA256_X86_64_V3" ;;
+            x86_64) echo "$MPV_SHA256_X86_64" ;;
+            *) echo "No pinned SHA-256 for mpv arch $1; add one next to MPV_VERSION." >&2; return 1 ;;
+          esac
+        }
+        # Download an mpv dev archive and refuse it unless its SHA-256 matches.
+        fetch_mpv() {
+          local arch="$1" out="$2" expected
+          expected="$(mpv_sha256 "$arch")"
+          curl -fL --retry 3 -o "$out" \
+            "https://sourceforge.net/projects/mpv-player-windows/files/libmpv/mpv-dev-${arch}-${MPV_VERSION}.7z/download"
+          echo "${expected}  ${out}" | sha256sum -c -
+        }
         mkdir build
-        curl -L https://sourceforge.net/projects/mpv-player-windows/files/libmpv/mpv-dev-${{ matrix.mpv_arch }}-${{ env.MPV_VERSION }}.7z/download > mpv.7z
+        fetch_mpv "${{ matrix.mpv_arch }}" mpv.7z
         7z x mpv.7z
         mkdir mpv
         mv include mpv
@@ -64,7 +127,7 @@ jobs:
         mv mpv.def libmpv.dll.a mpv/
         mv mpv build/
         if [ -n "${{ matrix.mpv_arch_fallback }}" ]; then
-          curl -L https://sourceforge.net/projects/mpv-player-windows/files/libmpv/mpv-dev-${{ matrix.mpv_arch_fallback }}-${{ env.MPV_VERSION }}.7z/download > mpv-fallback.7z
+          fetch_mpv "${{ matrix.mpv_arch_fallback }}" mpv-fallback.7z
           7z x mpv-fallback.7z -ompv-fallback-tmp
           mkdir build/mpv-fallback
           mv mpv-fallback-tmp/libmpv-2.dll build/mpv-fallback/
@@ -84,10 +147,22 @@ jobs:
             $vsRedist = Get-ChildItem "$vsPath\VC\Redist\MSVC" -Recurse -Filter "Microsoft.VC*.CRT" | Where-Object { $_.FullName -like "*${{ matrix.vc_redist_arch }}*" } | Select-Object -First 1
         }
         Copy-Item "$vsRedist\*.dll" deps/vcruntime/
-        # Also grab VCRedist installer for optional system-wide install
+        # Also grab VCRedist installer for optional system-wide install. aka.ms
+        # always serves the latest build, so there is no fixed hash to pin;
+        # require a valid Microsoft Authenticode signature instead.
         Invoke-WebRequest -Uri "https://aka.ms/vs/17/release/vc_redist.x64.exe" -OutFile deps/vc_redist.x64.exe
+        $sig = Get-AuthenticodeSignature deps/vc_redist.x64.exe
+        if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch '(^|, )O=Microsoft Corporation(,|$)') {
+            throw "vc_redist.x64.exe signature check failed: $($sig.Status) $($sig.SignerCertificate.Subject)"
+        }
+        Write-Host "vc_redist.x64.exe $((Get-Item deps/vc_redist.x64.exe).VersionInfo.FileVersion) signed by $($sig.SignerCertificate.Subject)"
       shell: powershell
     - name: Build
+      env:
+        VERSION_SUFFIX: ${{ inputs.version_suffix }}
+        # Pushes straight to this workflow are previews: compress the installer
+        # quickly. Releases and other callers keep full compression.
+        INNO_COMPRESSION: ${{ (github.workflow == 'build-windows' && github.event_name == 'push') && 'lzma2/fast' || 'lzma2/ultra64' }}
       run: |
         set "VS_PATH="
         for /f "tokens=*" %%i in ('"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath 2^>nul') do set "VS_PATH=%%i"
@@ -102,7 +177,10 @@ jobs:
         cd build
         set PATH=%PATH%;C:\Program Files (x86)\Inno Setup 6;%CD%
         set "QT_ROOT_DIR=%QT_ROOT_DIR:\=/%"
-        cmake -GNinja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_INSTALL_PREFIX=output -DQTROOT=%QT_ROOT_DIR% -DMPV_INCLUDE_DIR=mpv/include -DMPV_LIBRARY=mpv/libmpv-2.dll -DCHECK_FOR_UPDATES=ON -DUSE_STATIC_MPVQT=ON ..
+        set "VERSION_ARGS="
+        if defined VERSION_SUFFIX set "VERSION_ARGS=-DVERSION_SUFFIX=%VERSION_SUFFIX%"
+        cmake -GNinja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_INSTALL_PREFIX=output -DQTROOT=%QT_ROOT_DIR% -DMPV_INCLUDE_DIR=mpv/include -DMPV_LIBRARY=mpv/libmpv-2.dll -DCHECK_FOR_UPDATES=ON -DUSE_STATIC_MPVQT=ON -DINNO_COMPRESSION=%INNO_COMPRESSION% %VERSION_ARGS% ..
+        if errorlevel 1 exit /b 1
         lib /def:mpv\mpv.def /out:mpv\libmpv-2.dll.lib /MACHINE:${{ matrix.machine }}
         ninja
         if errorlevel 1 exit /b 1
