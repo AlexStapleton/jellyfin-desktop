@@ -17,17 +17,15 @@ jobs:
     steps:
     - uses: actions/checkout@v7
     - name: Build AppImage
-      env:
-        WORKSPACE: ${{ github.workspace }}
+      # Exports only the Dockerfile's artifact stage (the AppImage) into
+      # output/ instead of saving the whole build image and running it.
       run: |
         docker build \
-          -t jellyfin-desktop-appimage \
+          --target artifact \
+          --output type=local,dest=output \
           -f dev/appimage/Dockerfile \
           .
-        mkdir -p output
-        docker run --rm \
-          -v "${WORKSPACE}/output:/host-output" \
-          jellyfin-desktop-appimage
+        ls -l output
     - name: Archive production artifacts
       uses: actions/upload-artifact@v7
       with:

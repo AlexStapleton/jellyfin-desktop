@@ -8,15 +8,12 @@ OUTPUT_DIR="${1:-$PROJECT_ROOT/build/appimage}"
 mkdir -p "$OUTPUT_DIR"
 
 echo "Building Jellyfin Desktop AppImage..."
+# Writes only the AppImage (the Dockerfile's artifact stage) to OUTPUT_DIR.
 docker build \
-    -t jellyfin-desktop-appimage \
+    --target artifact \
+    --output "type=local,dest=$OUTPUT_DIR" \
     -f "$SCRIPT_DIR/Dockerfile" \
     "$PROJECT_ROOT"
-
-echo "Extracting AppImage..."
-docker run --rm \
-    -v "$OUTPUT_DIR:/host-output" \
-    jellyfin-desktop-appimage
 
 echo ""
 echo "AppImage: $OUTPUT_DIR/JellyfinDesktop-x86_64.AppImage"

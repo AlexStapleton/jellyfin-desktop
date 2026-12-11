@@ -1,4 +1,8 @@
-FROM archlinux:latest
+# Build with:
+#   docker build --target artifact --output type=local,dest=<dir> -f dev/appimage/Dockerfile .
+# which writes <dir>/JellyfinDesktop-x86_64.AppImage (see build.sh).
+
+FROM archlinux:latest AS build
 
 # Install build + runtime dependencies (aligned with the AUR PKGBUILD)
 RUN pacman -Syu --noconfirm && \
@@ -150,4 +154,7 @@ RUN mkdir -p /output && \
     ARCH=x86_64 /opt/tools/appimagetool/AppRun --no-appstream \
     /AppDir /output/JellyfinDesktop-x86_64.AppImage
 
-CMD ["cp", "/output/JellyfinDesktop-x86_64.AppImage", "/host-output/"]
+# Only the AppImage, for --output type=local: exporting the multi-GB build
+# image just to copy one file out of it took about two minutes in CI.
+FROM scratch AS artifact
+COPY --from=build /output/JellyfinDesktop-x86_64.AppImage /
