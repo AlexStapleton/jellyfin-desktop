@@ -153,28 +153,53 @@ jobs:
         fi
       shell: bash
     - name: Bundle VC runtime DLLs
+      # Takes the runtime DLLs and vc_redist installer from the redist that
+      # matches the toolset the Build step compiles with (vcvars uses the
+      # VS default toolset), not the first MSVC folder found: the runner has
+      # several, and an older runtime than the compiler's can crash the app.
       run: |
-        mkdir deps
-        mkdir deps/vcruntime
-        # Dynamically locate VS installation on runner
+        $ErrorActionPreference = 'Stop'
+        $arch = '${{ matrix.vc_redist_arch }}'
+        New-Item -ItemType Directory -Force -Path deps/vcruntime | Out-Null
+        # Same lookup as the Build step, so both use one Visual Studio install.
         $vsPath = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath
         if (-not $vsPath) {
             $vsPath = (Get-ChildItem "C:\Program Files\Microsoft Visual Studio\*\*" | Where-Object { Test-Path "$_\VC\Redist\MSVC" } | Select-Object -First 1).FullName
         }
-        $vsRedist = Get-ChildItem "$vsPath\VC\Redist\MSVC\*\${{ matrix.vc_redist_arch }}\Microsoft.VC*.CRT" | Select-Object -First 1
-        if (-not $vsRedist) {
-            $vsRedist = Get-ChildItem "$vsPath\VC\Redist\MSVC" -Recurse -Filter "Microsoft.VC*.CRT" | Where-Object { $_.FullName -like "*${{ matrix.vc_redist_arch }}*" } | Select-Object -First 1
+        if (-not $vsPath) { throw 'Visual Studio installation not found' }
+        $buildDir = Join-Path $vsPath 'VC\Auxiliary\Build'
+        $redistVersion = (Get-Content -LiteralPath (Join-Path $buildDir 'Microsoft.VCRedistVersion.default.txt') -TotalCount 1).Trim()
+        $toolsVersion = (Get-Content -LiteralPath (Join-Path $buildDir 'Microsoft.VCToolsVersion.default.txt') -TotalCount 1).Trim()
+        Write-Host "Visual Studio: $vsPath"
+        Write-Host "Default MSVC toolset $toolsVersion, redist $redistVersion"
+        $redistDir = Join-Path $vsPath "VC\Redist\MSVC\$redistVersion"
+        $crt = @(Get-ChildItem -LiteralPath (Join-Path $redistDir $arch) -Directory -Filter 'Microsoft.VC14*.CRT')
+        if ($crt.Count -ne 1) {
+            throw "Expected one Microsoft.VC14*.CRT folder in $redistDir\$arch, found $($crt.Count)"
         }
-        Copy-Item "$vsRedist\*.dll" deps/vcruntime/
-        # Also grab VCRedist installer for optional system-wide install. aka.ms
-        # always serves the latest build, so there is no fixed hash to pin;
-        # require a valid Microsoft Authenticode signature instead.
-        Invoke-WebRequest -Uri "https://aka.ms/vs/17/release/vc_redist.x64.exe" -OutFile deps/vc_redist.x64.exe
-        $sig = Get-AuthenticodeSignature deps/vc_redist.x64.exe
+        Write-Host "Runtime DLLs from $($crt[0].FullName)"
+        Copy-Item (Join-Path $crt[0].FullName '*.dll') deps/vcruntime/
+        # The matching VCRedist installer for the optional system-wide install.
+        # It ships with Visual Studio; still require a valid Microsoft
+        # Authenticode signature before bundling it.
+        Copy-Item -LiteralPath (Join-Path $redistDir "vc_redist.$arch.exe") -Destination "deps/vc_redist.$arch.exe"
+        $sig = Get-AuthenticodeSignature "deps/vc_redist.$arch.exe"
         if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch '(^|, )O=Microsoft Corporation(,|$)') {
-            throw "vc_redist.x64.exe signature check failed: $($sig.Status) $($sig.SignerCertificate.Subject)"
+            throw "vc_redist.$arch.exe signature check failed: $($sig.Status) $($sig.SignerCertificate.Subject)"
         }
-        Write-Host "vc_redist.x64.exe $((Get-Item deps/vc_redist.x64.exe).VersionInfo.FileVersion) signed by $($sig.SignerCertificate.Subject)"
+        # The bundled runtime (and the installer that would replace it) must
+        # be at least as new as the compiler: compare major.minor, e.g. 14.52.
+        $t = $toolsVersion.Split('.')
+        $minimum = [version]"$($t[0]).$($t[1])"
+        foreach ($file in @('deps/vcruntime/vcruntime140.dll', "deps/vc_redist.$arch.exe")) {
+            $info = (Get-Item -LiteralPath $file).VersionInfo
+            $have = [version]"$($info.FileMajorPart).$($info.FileMinorPart)"
+            Write-Host "$file $($info.FileVersion)"
+            if ($have -lt $minimum) {
+                throw "$file is version $($info.FileVersion), older than the MSVC $toolsVersion toolset"
+            }
+        }
+        Write-Host "vc_redist.$arch.exe signed by $($sig.SignerCertificate.Subject)"
       shell: powershell
     - name: Build
       env:
