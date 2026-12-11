@@ -104,9 +104,9 @@ class desktopCastPlayer {
         this._sessionActive = false;
         this._playNextAfterEnded = false;
         // Becoming the active player without a menu choice is only right for
-        // a session this page resumed (set by _resumeSavedSession), or after
-        // a lost connection when this player was active and the user did not
-        // switch away meanwhile.
+        // a session this page resumed or took over (set by
+        // _resumeSavedSession), or after a lost connection when this player
+        // was active and the user did not switch away meanwhile.
         this._autoActivate = false;
         this._activeBeforeLoss = false;
         // Changes when a session starts or ends, so a delayed endSession()
@@ -178,22 +178,38 @@ class desktopCastPlayer {
         }
     }
 
+    // Waits for sign-in: the receiver needs the user's server and token.
+    async _waitForSignIn() {
+        const deadline = Date.now() + ResumeLoginWaitMs;
+        while (Date.now() < deadline) {
+            const apiClient = this._connections.currentApiClient();
+            if (apiClient?.getCurrentUserId()) return apiClient;
+            await new Promise((resolve) => setTimeout(resolve, 2000));
+        }
+        return null;
+    }
+
     async _resumeSavedSession() {
-        const saved = this._readSavedSession();
-        if (!saved?.deviceId || !saved.appId || !saved.sessionId) return;
         const cast = await this._apiPromise;
         if (!cast) return;
 
-        // Wait for sign-in: the receiver needs the user's server and token.
-        const deadline = Date.now() + ResumeLoginWaitMs;
-        let apiClient = null;
-        while (Date.now() < deadline) {
-            apiClient = this._connections.currentApiClient();
-            if (apiClient?.getCurrentUserId()) break;
-            apiClient = null;
-            await new Promise((resolve) => setTimeout(resolve, 2000));
+        // The native session outlives the page: after a reload it may still
+        // be connected. Take it over instead of starting a new one.
+        const live = await callNative(cast.sessionState);
+        if (live?.state && live.state !== 'idle' && live.deviceId) {
+            await this._adoptSession(live);
+            return;
         }
+
+        const saved = this._readSavedSession();
+        if (!saved?.deviceId || !saved.appId || !saved.sessionId) return;
+
+        const apiClient = await this._waitForSignIn();
         if (!apiClient || (saved.serverId && apiClient.serverId() !== saved.serverId)) {
+            return;
+        }
+        if (this._state !== 'idle' || this._pending) {
+            // The user picked a receiver meanwhile.
             return;
         }
 
@@ -204,6 +220,49 @@ class desktopCastPlayer {
         if (!ok) {
             this._autoActivate = false;
             this._forgetSession();
+        }
+    }
+
+    async _adoptSession(live) {
+        console.info('[desktopCast] taking over the running cast session');
+        this._discoveryStarted = true; // the native side has been discovering
+        this._state = live.state;
+        this._deviceId = live.deviceId;
+        this._deviceName = live.deviceName || null;
+        this._sessionGeneration++;
+
+        if (live.state === 'connecting') {
+            // A pairing or resume from before the reload is in progress;
+            // _onSessionState() finishes it.
+            this._autoActivate = true;
+            return;
+        }
+
+        this._sessionActive = true;
+        this._autoActivate = true;
+        const saved = this._readSavedSession();
+        const apiClient = await this._waitForSignIn();
+        if (!this._autoActivate || this._pending || this._deviceId !== live.deviceId ||
+            (this._state !== 'connected' && this._state !== 'reconnecting')) {
+            // Already handled by a state change, or replaced by a new choice.
+            return;
+        }
+        this._autoActivate = false;
+        if (!apiClient || (saved?.serverId && apiClient.serverId() !== saved.serverId)) {
+            // Signed out, or now on another server: the session stays
+            // listed as this player's, but it does not take over playback.
+            return;
+        }
+        if (this._state === 'reconnecting') {
+            this._activeBeforeLoss = true;
+        }
+        if (this._playbackManager.getCurrentPlayer?.() !== this) {
+            this._playbackManager.setActivePlayer(PlayerName, this.getCurrentTargetInfo());
+        }
+        if (this._state === 'connected') {
+            this.lastPlayerData = null; // so the next report fires statechange
+            this._command('Identify');
+            this._saveSession();
         }
     }
 
@@ -392,8 +451,8 @@ class desktopCastPlayer {
                 clearTimeout(pending.timer);
                 pending.resolve();
             } else if (!pending && takeOver && this._playbackManager.getCurrentPlayer?.() !== this) {
-                // Rejoined without a menu choice (after a restart or a lost
-                // connection): become the active player again, as
+                // Rejoined without a menu choice (after a restart, a reload or
+                // a lost connection): become the active player again, as
                 // Web's Chromecast player does on auto-join.
                 this._playbackManager.setActivePlayer(PlayerName, this.getCurrentTargetInfo());
             }
