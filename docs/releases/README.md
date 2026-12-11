@@ -3,6 +3,7 @@
 Releases of this fork are built and published by the **Release Windows build** workflow ([release-windows.yml](../../.github/workflows/release-windows.yml)). It runs only when someone starts it.
 
 1. Add the release notes as `docs/releases/<tag>.md` on the branch to release, for example `docs/releases/v2.1.0-pre2-fork.1.md`. Write the body only. The workflow appends a **Build** section with the exact commit and run link.
+   Pick the tag one above the newest on the [Releases page](https://github.com/AlexStapleton/jellyfin-desktop/releases). A tag that already exists stops the workflow before it builds anything; the notes file must use the same tag in its name.
 2. On GitHub, open **Actions → Release Windows build → Run workflow**. Choose `master` as the branch to release (it holds all fork work), enter the tag, and leave **Mark as a pre-release** ticked for test builds.
 3. The workflow then:
    - checks that neither the release nor the tag exists yet, that the notes file exists, and that the tag is `v` + the contents of [`VERSION`](../../VERSION) + a suffix (for example `v2.1.0-pre2-fork.3` while `VERSION` is `2.1.0-pre2`);

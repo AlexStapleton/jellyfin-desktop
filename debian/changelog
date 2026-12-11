@@ -1,7 +1,7 @@
-jellyfin-desktop (2.1.0~pre2+fork3-1) unstable; urgency=medium
+jellyfin-desktop (2.1.0~pre2+fork4-1) unstable; urgency=medium
 
   * Fork build of 2.1.0-pre2 (github.com/AlexStapleton/jellyfin-desktop),
-    release v2.1.0-pre2-fork.3
+    release v2.1.0-pre2-fork.4
   * Add a native Chromecast sender
   * Restrict what the web page can do through the native bridge
   * Build MpvQt statically from the bundled submodule

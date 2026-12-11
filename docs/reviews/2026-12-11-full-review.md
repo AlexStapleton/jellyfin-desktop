@@ -140,7 +140,7 @@ Cast test gaps:
 
 ## Fix status (2026-12-11)
 
-Items first left for later (S7, B20, P3, P4, P7, O4, O5 and the rest of R1 and R8) were done in a second round the same day, at the owner's request. O1 turned out to be already fixed; see its row.
+Items first left for later (S7, B20, P3, P4, P7, O4, O5 and the rest of R1 and R8) were done in a second round the same day, at the owner's request. `v2.1.0-pre2-fork.3` had already been published from `13bc05f` (first round only), so the second round ships as `v2.1.0-pre2-fork.4`. O1 turned out to be already fixed; see its row.
 
 The owner chose to fix all four groups (security, everyday bugs, Chromecast, build/CI/release) and to implement the Windows taskbar integration rather than hide the setting. Each group was built, tested and committed separately on `claude/sleepy-bardeen-yxb1o7`.
 
@@ -221,7 +221,7 @@ Status values:
 | R5 | Fixed (unverified) | f5e6374 | The installer compares the registry VC runtime version with the bundled `vcruntime140.dll`. It relies on Inno's `GetVersionComponents`, so it is checked by the Windows CI build only. |
 | R6 | Fixed | 0aa4434 | The PR number must be a plain number, and that PR's head commit must be the commit that was tested; otherwise nothing is posted. Backticks are stripped and the text is capped at 8000 bytes. |
 | R7 | Fixed | 8d0a4f6 | The update check reads this fork's releases (`UPDATE_REPOSITORY`), including pre-releases. It skips drafts and links to other repositories. |
-| R8 | Fixed | 6be32f8, b8dda30 | `debian/rules` builds with static MpvQt; `build-linux` publishes only from upstream. `debian/changelog` has a `2.1.0~pre2+fork3-1` entry. Building it showed MpvQt 1.2.1 needs Qt 6.7, so `debian/control` requires it and `build-linux` targets Ubuntu 26.04 and Debian 13 only. Built in a trixie container and installed in a fresh one with all libraries resolved. |
+| R8 | Fixed | 6be32f8, b8dda30 | `debian/rules` builds with static MpvQt; `build-linux` publishes only from upstream. `debian/changelog` has a `2.1.0~pre2+fork4-1` entry (fork.3 shipped before this round, so the packaging change ships as fork.4). Building it showed MpvQt 1.2.1 needs Qt 6.7, so `debian/control` requires it and `build-linux` targets Ubuntu 26.04 and Debian 13 only. Built in a trixie container and installed in a fresh one with all libraries resolved. |
 | R9 | Fixed | f5e6374 | The no-op `-flto` was removed. |
 | R10 | Fixed | f5e6374 | The bundle step finds the VC runtime in `dev/windows/deps`. Every 7-Zip call in `setup.bat` uses the quoted path. |
 | R11 | Fixed | 6be32f8 | The loop uses `if/then`, so `find` order no longer fails the step. |
