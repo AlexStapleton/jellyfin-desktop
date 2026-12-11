@@ -48,8 +48,9 @@ void InputSDLWorker::close()
     qInfo() << "SDL is closing.";
 
     // we need to close all the openned joysticks here and then exit the thread
-    for (int joyid = 0; joyid < m_joysticks.size(); joyid++)
-      SDL_JoystickClose(m_joysticks[joyid]);
+    for (SDL_Joystick* joystick : std::as_const(m_joysticks))
+      SDL_JoystickClose(joystick);
+    m_joysticks.clear();
 
     SDL_Event event;
     event.type = SDL_QUIT;
