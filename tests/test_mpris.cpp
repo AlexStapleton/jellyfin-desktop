@@ -6,6 +6,11 @@
 
 #include <QtTest/QtTest>
 #include "../src/mpris/MprisComponent.h"
+#include "../src/player/AlbumArtProvider.h"
+#include "../src/shared/Paths.h"
+#include <QTcpServer>
+#include <QTcpSocket>
+#include <QTemporaryDir>
 
 class TestMpris : public QObject
 {
@@ -50,6 +55,7 @@ private slots:
   void testMetadataBeforeLoad();
   void testLengthDoesNotCarryOver();
   void testRateStaysInRange();
+  void testArtworkDownloadDoesNotOutliveItem();
 };
 
 void TestMpris::testArtworkFollowsItem()
@@ -114,6 +120,48 @@ void TestMpris::testRateStaysInRange()
   QCOMPARE(mpris().rate(), mpris().maximumRate());
   mpris().notifyRateChange(0.01);
   QCOMPARE(mpris().rate(), mpris().minimumRate());
+}
+
+void TestMpris::testArtworkDownloadDoesNotOutliveItem()
+{
+  // The provider keeps a disk cache: keep it out of the user's cache directory.
+  QTemporaryDir cacheDir;
+  QVERIFY(cacheDir.isValid());
+  Paths::setCacheDir(cacheDir.path());
+
+  // A server that holds the artwork response until told to send it.
+  QTcpServer server;
+  QVERIFY(server.listen(QHostAddress::LocalHost));
+  QTcpSocket* client = nullptr;
+  connect(&server, &QTcpServer::newConnection, this, [&] { client = server.nextPendingConnection(); });
+
+  AlbumArtProvider provider;
+  QSignalSpy ready(&provider, &AlbumArtProvider::artworkReady);
+  QSignalSpy unavailable(&provider, &AlbumArtProvider::artworkUnavailable);
+
+  // Item A has artwork; its download is still running...
+  const QVariantMap itemA{{"Id", "A"}, {"Type", "Audio"}, {"MediaType", "Audio"},
+                          {"AlbumId", "album"}, {"AlbumPrimaryImageTag", "tag"}};
+  provider.requestArtwork(itemA, QUrl(QString("http://127.0.0.1:%1/").arg(server.serverPort())));
+  QTRY_VERIFY(client != nullptr);
+
+  // ...when item B, which has none, starts.
+  provider.requestArtwork(QVariantMap{{"Id", "B"}, {"Type", "Audio"}}, QUrl());
+  QCOMPARE(unavailable.count(), 1);
+
+  // A's artwork arriving now must not be reported for B.
+  static const QByteArray png = QByteArray::fromHex("89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c489");
+  if (client->state() == QAbstractSocket::ConnectedState)
+  {
+    client->write("HTTP/1.1 200 OK\r\nContent-Type: image/png\r\nContent-Length: "
+                  + QByteArray::number(png.size()) + "\r\n\r\n" + png);
+    client->flush();
+  }
+  QTest::qWait(300);
+  QCOMPARE(ready.count(), 0);
+  QCOMPARE(unavailable.count(), 1);
+
+  Paths::setCacheDir(QString());
 }
 
 QTEST_GUILESS_MAIN(TestMpris)

@@ -41,6 +41,9 @@ void AlbumArtProvider::requestArtwork(const QVariantMap& metadata, const QUrl& b
 
   if (artUrl.isEmpty())
   {
+    // A download still running for the previous item would otherwise report its
+    // artwork later and have it attached to this one.
+    cleanup();
     emit artworkUnavailable();
     return;
   }
