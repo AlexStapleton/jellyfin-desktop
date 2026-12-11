@@ -97,13 +97,13 @@ private Q_SLOTS:
   void onPlayerStateChanged(PlayerComponent::State newState, PlayerComponent::State oldState);
   void onPlayerPositionUpdate(quint64 position);
   void onPlayerDurationChanged(qint64 duration);
-  void onPlayerMetaData(const QVariantMap& metadata);
   void onPlayerVolumeChanged();
   void onShuffleModeChanged(bool shuffleEnabled);
   void onRepeatModeChanged(const QString& repeatMode);
 
   void onAlbumArtReady(const QByteArray& imageData, const QString& mimeType);
   void onAlbumArtUnavailable();
+  void onPlayerItemLoaded(const QVariantMap& meta, QUrl baseUrl);
 
 Q_SIGNALS:
   void propertiesChanged(const QString& interface,
@@ -148,6 +148,11 @@ private:
   bool m_isNavigating;
 
   QString m_currentArtDataUri;
+  // Item the artwork request (and m_currentArtDataUri) belongs to, from the
+  // player's onMetaData, which is emitted just before artwork is requested.
+  QString m_artItemId;
+  // Item m_metadata describes, from the page's notifyMetadata.
+  QString m_metadataItemId;
   PlayerComponent::State m_playerState;
 };
 

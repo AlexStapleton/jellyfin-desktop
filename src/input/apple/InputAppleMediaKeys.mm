@@ -188,8 +188,10 @@ void InputAppleMediaKeys::handleUpdateDuration(qint64 duration)
 ///////////////////////////////////////////////////////////////////////////////////////////////////
 void InputAppleMediaKeys::handleUpdateMetaData(const QVariantMap& meta)
 {
-  auto info = [NSMutableDictionary
-  dictionaryWithDictionary:MPNowPlayingInfoCenter.defaultCenter.nowPlayingInfo];
+  // A new item: start from an empty dictionary so the previous item's artwork,
+  // artist, album and duration don't carry over. Duration, position and artwork
+  // for this item are added as they arrive.
+  auto info = [NSMutableDictionary dictionary];
   info[MPMediaItemPropertyTitle] = meta["Name"].toString().toNSString();
 
   if (meta["MediaType"] == QLatin1String{ "Video" })
@@ -249,5 +251,13 @@ void InputAppleMediaKeys::handleAlbumArtReady(const QByteArray& imageData)
 ///////////////////////////////////////////////////////////////////////////////////////////////////
 void InputAppleMediaKeys::handleAlbumArtUnavailable()
 {
-  // No action needed - metadata remains without artwork
+  // handleUpdateMetaData already dropped the previous item's artwork; this only
+  // matters if artwork was set for this item and then a retry failed.
+  auto info = [NSMutableDictionary
+  dictionaryWithDictionary:MPNowPlayingInfoCenter.defaultCenter.nowPlayingInfo];
+  if (info[MPMediaItemPropertyArtwork])
+  {
+    [info removeObjectForKey:MPMediaItemPropertyArtwork];
+    MPNowPlayingInfoCenter.defaultCenter.nowPlayingInfo = info;
+  }
 }

@@ -108,6 +108,7 @@ void MprisComponent::componentPostInitialize()
   connect(m_player, &PlayerComponent::positionChanged, this, &MprisComponent::notifyPosition);
   connect(m_player, &PlayerComponent::seekPerformed, this, &MprisComponent::notifySeek);
   connect(m_player, &PlayerComponent::metadataChanged, this, &MprisComponent::notifyMetadata);
+  connect(m_player, &PlayerComponent::onMetaData, this, &MprisComponent::onPlayerItemLoaded);
   connect(m_player, &PlayerComponent::volumeChanged, this, &MprisComponent::notifyVolumeChange);
 
   // Connect to AlbumArtProvider signals
@@ -767,12 +768,6 @@ void MprisComponent::onPlayerDurationChanged(qint64 duration)
   }
 }
 
-void MprisComponent::onPlayerMetaData(const QVariantMap& metadata)
-{
-  qDebug() << "MPRIS: Received metadata from PlayerComponent:" << metadata.value("Name").toString();
-  updateMetadata(metadata);
-}
-
 void MprisComponent::onPlayerVolumeChanged()
 {
   emitPropertyChange("org.mpris.MediaPlayer2.Player", "Volume", volume());
@@ -843,6 +838,9 @@ void MprisComponent::updateMetadata(const QVariantMap& jellyfinMeta)
 
   m_currentMediaType = mediaType;
 
+  const QString itemId = jellyfinMeta.value("Id").toString();
+  m_metadataItemId = itemId;
+
   if (jellyfinMeta.contains("Name"))
     mprisMeta["xesam:title"] = jellyfinMeta["Name"];
 
@@ -904,9 +902,9 @@ void MprisComponent::updateMetadata(const QVariantMap& jellyfinMeta)
       mprisMeta["xesam:contentCreated"] = jellyfinMeta["ProductionYear"].toString();
   }
 
-  // Album art will be set asynchronously via onAlbumArtReady signal
-  // Keep existing data URI if available
-  if (!m_currentArtDataUri.isEmpty())
+  // Artwork arrives asynchronously via onAlbumArtReady. Use what is already
+  // downloaded only if it is this item's.
+  if (!m_currentArtDataUri.isEmpty() && m_artItemId == itemId)
     mprisMeta["mpris:artUrl"] = m_currentArtDataUri;
 
   mprisMeta["mpris:length"] = QVariant::fromValue(m_duration);
@@ -996,7 +994,8 @@ void MprisComponent::onAlbumArtReady(const QByteArray& imageData, const QString&
 
   m_currentArtDataUri = dataUri;
 
-  if (!m_metadata.isEmpty())
+  // Only attach it if the metadata shown is for the item the artwork is for.
+  if (!m_metadata.isEmpty() && m_metadataItemId == m_artItemId)
   {
     m_metadata["mpris:artUrl"] = dataUri;
     emitPropertyChange("org.mpris.MediaPlayer2.Player", "Metadata", m_metadata);
@@ -1005,7 +1004,27 @@ void MprisComponent::onAlbumArtReady(const QByteArray& imageData, const QString&
 
 void MprisComponent::onAlbumArtUnavailable()
 {
-  // No action needed - metadata remains without artwork
+  // The current item has no artwork: don't keep showing the previous item's.
+  m_currentArtDataUri.clear();
+  if (m_metadata.remove("mpris:artUrl") > 0)
+    emitPropertyChange("org.mpris.MediaPlayer2.Player", "Metadata", m_metadata);
+}
+
+void MprisComponent::onPlayerItemLoaded(const QVariantMap& meta, QUrl)
+{
+  // Emitted for every item the player loads, just before its artwork is
+  // requested: artwork that arrives from now on belongs to this item.
+  const QString itemId = meta.value("Id").toString();
+  if (itemId != m_artItemId)
+  {
+    m_artItemId = itemId;
+    m_currentArtDataUri.clear();
+    // mpv reports the new length after this (notifyDurationChange), and the
+    // page's metadata may carry it too; the old one must not be kept.
+    m_duration = 0;
+    if (m_metadataItemId != itemId && m_metadata.remove("mpris:artUrl") > 0)
+      emitPropertyChange("org.mpris.MediaPlayer2.Player", "Metadata", m_metadata);
+  }
 }
 
 void MprisComponent::updateNavigationCapabilities()
