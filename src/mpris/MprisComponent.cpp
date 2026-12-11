@@ -348,7 +348,14 @@ void MprisComponent::setLoopStatus(const QString& value)
 
 void MprisComponent::setRate(double value)
 {
-  value = qBound(0.25, value, 2.0);
+  // MPRIS: a client should not set 0.0, but if one does the player acts as if
+  // Pause was called. Other values are kept within MinimumRate..MaximumRate.
+  if (value == 0.0)
+  {
+    Pause();
+    return;
+  }
+  value = qBound(minimumRate(), value, maximumRate());
 
   qDebug() << "MPRIS: Playback rate change requested:" << value;
   InputComponent::Get().setRate(value);
@@ -406,6 +413,11 @@ void MprisComponent::notifyFullscreenChange(bool isFullscreen)
 void MprisComponent::notifyRateChange(double rate)
 {
   qDebug() << "MPRIS: Received playback rate change notification from web client:" << rate;
+  // Rate must stay within MinimumRate..MaximumRate and is never 0 (paused is
+  // reported through PlaybackStatus), so ignore a 0 and clamp the rest.
+  if (!(rate > 0.0))
+    return;
+  rate = qBound(minimumRate(), rate, maximumRate());
   if (m_rate != rate)
   {
     m_rate = rate;
@@ -474,7 +486,6 @@ void MprisComponent::notifyQueueChange(bool canNext, bool canPrevious)
       m_currentTrackId.clear();
       m_currentArtDataUri.clear();
       properties["Metadata"] = m_metadata;
-      properties["Position"] = static_cast<qint64>(0);
     }
 
     emitMultiplePropertyChanges("org.mpris.MediaPlayer2.Player", properties);
@@ -555,7 +566,6 @@ void MprisComponent::notifyPlaybackState(const QString& state)
     properties["CanPause"] = canPause();
     properties["CanSeek"] = seekable;
     properties["CanControl"] = canControl();
-    properties["Position"] = static_cast<qint64>(0);
     properties["Metadata"] = m_metadata;
     emitMultiplePropertyChanges("org.mpris.MediaPlayer2.Player", properties);
   }
@@ -649,7 +659,6 @@ void MprisComponent::onPlayerStopped()
   properties["CanPause"] = canPause();
   properties["CanSeek"] = seekable;
   properties["CanControl"] = canControl();
-  properties["Position"] = static_cast<qint64>(0);
   emitMultiplePropertyChanges("org.mpris.MediaPlayer2.Player", properties);
 }
 
@@ -670,7 +679,6 @@ void MprisComponent::onPlayerFinished()
 
   QVariantMap properties;
   properties["Metadata"] = m_metadata;
-  properties["Position"] = static_cast<qint64>(m_position);
   properties["CanGoNext"] = false;
   properties["CanGoPrevious"] = false;
   properties["CanControl"] = canControl();

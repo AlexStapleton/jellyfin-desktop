@@ -49,6 +49,7 @@ private slots:
   void testArtworkFollowsItem();
   void testMetadataBeforeLoad();
   void testLengthDoesNotCarryOver();
+  void testRateStaysInRange();
 };
 
 void TestMpris::testArtworkFollowsItem()
@@ -98,6 +99,21 @@ void TestMpris::testLengthDoesNotCarryOver()
   playerLoads("E");
   pageSends("E");
   QCOMPARE(length(), 0LL);
+}
+
+void TestMpris::testRateStaysInRange()
+{
+  // MPRIS: Rate stays within MinimumRate..MaximumRate and is never 0.
+  mpris().notifyRateChange(1.5);
+  QCOMPARE(mpris().rate(), 1.5);
+  mpris().notifyRateChange(0.0);
+  QCOMPARE(mpris().rate(), 1.5);
+  mpris().notifyRateChange(-1.0);
+  QCOMPARE(mpris().rate(), 1.5);
+  mpris().notifyRateChange(16.0);
+  QCOMPARE(mpris().rate(), mpris().maximumRate());
+  mpris().notifyRateChange(0.01);
+  QCOMPARE(mpris().rate(), mpris().minimumRate());
 }
 
 QTEST_GUILESS_MAIN(TestMpris)
