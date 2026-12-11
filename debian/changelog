@@ -1,3 +1,10 @@
+jellyfin-desktop (2.3.0-1) unstable; urgency=medium
+
+  * Updates section in Client Settings with a check for updates
+  * Windows: download, verify and install updates from the app
+
+ -- Jellyfin Desktop fork <noreply@github.com>  Sat, 12 Dec 2026 01:00:00 +0000
+
 jellyfin-desktop (2.2.1-1) unstable; urgency=medium
 
   * Chromecast: show the playing item and keep control after rejoining a
