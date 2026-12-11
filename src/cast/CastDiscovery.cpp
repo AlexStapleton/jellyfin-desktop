@@ -16,8 +16,6 @@ constexpr quint16 ClassIn = 1;
 constexpr quint16 UnicastResponseBit = 0x8000;
 constexpr quint16 FlagResponse = 0x8000;
 constexpr quint16 FlagTruncated = 0x0200;
-constexpr int HousekeepingMs = 1000;
-constexpr int InterfaceCheckEvery = 5; // housekeeping ticks
 
 enum RecordType : quint16
 {
@@ -498,17 +496,40 @@ QList<CastDevice> MdnsCastCache::devices() const
 }
 
 /////////////////////////////////////////////////////////////////////////////////////////
-void MdnsCastCache::expire(const QDateTime& now)
+bool MdnsCastCache::expire(const QDateTime& now)
 {
-  auto drop = [&now](auto& map) {
+  bool dropped = false;
+  auto drop = [&now, &dropped](auto& map) {
     for (auto it = map.begin(); it != map.end();)
-      it = it->expires() <= now ? map.erase(it) : std::next(it);
+    {
+      if (it->expires() <= now)
+      {
+        it = map.erase(it);
+        dropped = true;
+      }
+      else
+        ++it;
+    }
   };
   drop(m_instances);
   drop(m_srv);
   drop(m_txt);
   drop(m_addresses);
-  pruneUnreferenced();
+  const bool pruned = pruneUnreferenced();
+  return dropped || pruned;
+}
+
+/////////////////////////////////////////////////////////////////////////////////////////
+QDateTime MdnsCastCache::nextExpiry() const
+{
+  QDateTime earliest;
+  for (const Record* record : allRecords())
+  {
+    const QDateTime expires = record->expires();
+    if (!earliest.isValid() || expires < earliest)
+      earliest = expires;
+  }
+  return earliest;
 }
 
 namespace
@@ -695,13 +716,15 @@ CastDiscovery::CastDiscovery(QObject* parent) : QObject(parent)
   m_queryTimer.setSingleShot(true);
   connect(&m_queryTimer, &QTimer::timeout, this, &CastDiscovery::onTimer);
 
-  m_housekeeping.setInterval(HousekeepingMs);
-  connect(&m_housekeeping, &QTimer::timeout, this, [this]() {
-    if (++m_ticks % InterfaceCheckEvery == 0)
-      checkInterfaces();
-    m_cache.expire();
-    publishIfChanged();
-  });
+  // Records are dropped when the first of them expires, not on a fixed tick.
+  m_expiryTimer.setSingleShot(true);
+  m_expiryTimer.setTimerType(Qt::PreciseTimer);
+  connect(&m_expiryTimer, &QTimer::timeout, this, &CastDiscovery::onExpiryTimer);
+
+  // Listing interfaces can take milliseconds on Windows with many adapters,
+  // so it is polled slowly; refresh() (the menu opening) also checks.
+  m_interfaceTimer.setInterval(InterfaceCheckMs);
+  connect(&m_interfaceTimer, &QTimer::timeout, this, &CastDiscovery::checkInterfaces);
 }
 
 /////////////////////////////////////////////////////////////////////////////////////////
@@ -717,7 +740,10 @@ void CastDiscovery::start()
     return;
   m_running = true;
   openSockets();
-  m_housekeeping.start();
+  m_interfaceTimer.start();
+  m_cache.expire();
+  publishIfChanged();
+  scheduleExpiry();
   startRound();
 }
 
@@ -726,7 +752,8 @@ void CastDiscovery::stop()
 {
   m_running = false;
   m_queryTimer.stop();
-  m_housekeeping.stop();
+  m_expiryTimer.stop();
+  m_interfaceTimer.stop();
   closeSockets();
 }
 
@@ -738,7 +765,10 @@ void CastDiscovery::refresh()
     start();
     return;
   }
-  startRound();
+  // The user is looking for receivers: pick up a network change now rather
+  // than at the next interface check.
+  if (!checkInterfaces())
+    startRound();
 }
 
 /////////////////////////////////////////////////////////////////////////////////////////
@@ -757,7 +787,36 @@ void CastDiscovery::ingestForTesting(const QByteArray& packet)
 {
   bool changed = false;
   if (m_cache.ingest(packet, QDateTime::currentDateTimeUtc(), false, &changed) && changed)
+  {
     publishIfChanged();
+    scheduleExpiry();
+  }
+}
+
+/////////////////////////////////////////////////////////////////////////////////////////
+void CastDiscovery::scheduleExpiry()
+{
+  const QDateTime next = m_cache.nextExpiry();
+  if (!next.isValid())
+  {
+    m_expiryTimer.stop();
+    return;
+  }
+  // expire() drops records whose expiry is at or before now; a timer that
+  // fires a little early just schedules itself again.
+  const qint64 wait = std::max<qint64>(0, QDateTime::currentDateTimeUtc().msecsTo(next));
+  m_expiryTimer.start(int(std::min<qint64>(wait, MaxIntervalMs)));
+}
+
+/////////////////////////////////////////////////////////////////////////////////////////
+void CastDiscovery::onExpiryTimer()
+{
+  if (m_cache.expire())
+  {
+    publishIfChanged();
+    schedule(); // fewer records, fewer refresh points
+  }
+  scheduleExpiry();
 }
 
 /////////////////////////////////////////////////////////////////////////////////////////
@@ -893,7 +952,7 @@ void CastDiscovery::closeSockets()
 }
 
 /////////////////////////////////////////////////////////////////////////////////////////
-void CastDiscovery::checkInterfaces()
+bool CastDiscovery::checkInterfaces()
 {
   QStringList signature;
   for (const QNetworkInterface& iface : multicastInterfaces())
@@ -906,7 +965,7 @@ void CastDiscovery::checkInterfaces()
   }
   signature.sort();
   if (signature.join(',') == m_interfaceSignature)
-    return;
+    return false;
 
   // A network came up, went away or changed address: rejoin the group on the
   // new interfaces and start a new round (section 5.4 "interface activation").
@@ -914,6 +973,7 @@ void CastDiscovery::checkInterfaces()
   closeSockets();
   openSockets();
   startRound();
+  return true;
 }
 
 /////////////////////////////////////////////////////////////////////////////////////////
@@ -991,6 +1051,7 @@ void CastDiscovery::readPending(QUdpSocket* socket)
   {
     publishIfChanged();
     schedule(); // new records bring new refresh points
+    scheduleExpiry();
   }
 }
 

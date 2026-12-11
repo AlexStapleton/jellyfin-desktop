@@ -336,6 +336,8 @@ private slots:
   void testRejectsShortSrv();
   void testDottedInstanceLabel();
   void testIngestReportsChanges();
+  void testExpireReportsDrops();
+  void testExpiryTimer();
 
   // Session against the fake receiver
   void testLaunchesAndRelays();
@@ -932,6 +934,59 @@ void TestCast::testDottedInstanceLabel()
   const QByteArray cut =
     MdnsCastCache::buildQueries(false, {{longLabel + "._googlecast._tcp.local", 100}}).first();
   QVERIFY(cut.contains(char(62) + QByteArray(62, 'a') + "\x0b_googlecast"));
+}
+
+void TestCast::testExpireReportsDrops()
+{
+  MdnsCastCache cache;
+  const QDateTime now = QDateTime::currentDateTimeUtc();
+  QVERIFY(!cache.nextExpiry().isValid());
+  QVERIFY(!cache.expire(now));
+  QVERIFY(cache.ingest(castResponse(120), now));
+  QVERIFY(cache.ingest(castResponse(600, "Loft TV", 0xC0A80133, 8009, "def456"), now));
+  QCOMPARE(cache.nextExpiry(), now.addSecs(120));
+  QVERIFY(!cache.expire(now.addSecs(60)));
+  QVERIFY(cache.expire(now.addSecs(120)));
+  QCOMPARE(cache.devices().size(), 1);
+  QCOMPARE(cache.nextExpiry(), now.addSecs(600));
+
+  // A goodbye is due one second after it arrived (RFC 6762 section 10.1).
+  const QDateTime later = now.addSecs(200);
+  QVERIFY(cache.ingest(castResponse(0, "Loft TV", 0xC0A80133, 8009, "def456"), later));
+  QCOMPARE(cache.nextExpiry(), later.addSecs(1));
+  QVERIFY(cache.expire(later.addSecs(1)));
+  QVERIFY(!cache.nextExpiry().isValid());
+}
+
+void TestCast::testExpiryTimer()
+{
+  // No fixed tick: the discovery wakes up when the first record expires.
+  CastDiscovery discovery;
+  QSignalSpy changed(&discovery, &CastDiscovery::devicesChanged);
+  QCOMPARE(discovery.expiryCheckInForTesting(), -1);
+
+  discovery.ingestForTesting(castResponse(120));
+  QCOMPARE(changed.size(), 1);
+  QVERIFY(discovery.expiryCheckInForTesting() > 115000);
+  QVERIFY(discovery.expiryCheckInForTesting() <= 120000);
+
+  // A record with a 1 s TTL is dropped, and the change published, on time.
+  discovery.ingestForTesting(castResponse(1, "Loft TV", 0xC0A80133, 8009, "def456"));
+  QCOMPARE(changed.size(), 2);
+  QCOMPARE(discovery.devices().size(), 2);
+  QVERIFY(discovery.expiryCheckInForTesting() <= 1000);
+  QVERIFY(changed.wait(3000));
+  QCOMPARE(discovery.devices().size(), 1);
+  QVERIFY(discovery.expiryCheckInForTesting() > 110000);
+
+  // A goodbye hides the receiver at once; its records go a second later and
+  // nothing is scheduled after that.
+  discovery.ingestForTesting(castResponse(0));
+  QCOMPARE(changed.size(), 4);
+  QVERIFY(discovery.devices().isEmpty());
+  QVERIFY(discovery.expiryCheckInForTesting() <= 1000);
+  QTRY_COMPARE_WITH_TIMEOUT(discovery.expiryCheckInForTesting(), -1, 3000);
+  QCOMPARE(changed.size(), 4); // dropping hidden records publishes nothing
 }
 
 void TestCast::testIngestReportsChanges()

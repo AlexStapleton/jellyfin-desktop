@@ -93,8 +93,12 @@ public:
   // Devices with a known address and port, sorted by name.
   QList<CastDevice> devices() const;
 
-  // Drops records whose TTL has passed.
-  void expire(const QDateTime& now = QDateTime::currentDateTimeUtc());
+  // Drops records whose TTL has passed. Returns true if anything was dropped.
+  bool expire(const QDateTime& now = QDateTime::currentDateTimeUtc());
+
+  // When the first record we hold expires (a goodbye one second after it
+  // arrived), or an invalid time when we hold none.
+  QDateTime nextExpiry() const;
 
   // PTR records to list as known answers in our next query. An instance is
   // left out while any of its SRV, TXT or A records is missing or has half
@@ -147,12 +151,17 @@ private:
 // we hold is refreshed before it expires. Queries back off from 1 s, doubling
 // up to 60 minutes; opening the cast menu or a change in the network
 // interfaces starts a new round at 1 s.
+//
+// Nothing runs on a fixed tick: records are dropped by a timer set to the
+// earliest expiry, and the network interfaces are checked every 30 s and
+// when the menu opens.
 class CastDiscovery : public QObject
 {
   Q_OBJECT
 public:
   static constexpr int FirstIntervalMs = 1000;
   static constexpr int MaxIntervalMs = 60 * 60 * 1000;
+  static constexpr int InterfaceCheckMs = 30000;
 
   explicit CastDiscovery(QObject* parent = nullptr);
   ~CastDiscovery() override;
@@ -170,6 +179,9 @@ public:
 
   // For tests: handles `packet` as if it had arrived on the mDNS socket.
   void ingestForTesting(const QByteArray& packet);
+  // For tests: milliseconds until the next expiry check, or -1 if none is
+  // scheduled.
+  int expiryCheckInForTesting() const { return m_expiryTimer.isActive() ? m_expiryTimer.remainingTime() : -1; }
 
 Q_SIGNALS:
   void devicesChanged();
@@ -182,7 +194,9 @@ private:
   void sendQuery(bool firstOfRound);
   void openSockets();
   void closeSockets();
-  void checkInterfaces();
+  bool checkInterfaces();
+  void onExpiryTimer();
+  void scheduleExpiry();
   void publishIfChanged();
   QList<QNetworkInterface> multicastInterfaces() const;
 
@@ -190,7 +204,8 @@ private:
   QUdpSocket* m_mdnsSocket = nullptr;    // bound to port 5353: a full querier
   QUdpSocket* m_oneShotSocket = nullptr; // private port: one-shot queries
   QTimer m_queryTimer;
-  QTimer m_housekeeping;
+  QTimer m_expiryTimer;
+  QTimer m_interfaceTimer;
   QDateTime m_lastQuery;
   QDateTime m_nextContinuous;
   qint64 m_intervalMs = FirstIntervalMs;
@@ -199,7 +214,6 @@ private:
   QSet<QHostAddress> m_localAddresses;
   QString m_interfaceSignature;
   QString m_lastPublished;
-  int m_ticks = 0;
 };
 
 #endif // CASTDISCOVERY_H
