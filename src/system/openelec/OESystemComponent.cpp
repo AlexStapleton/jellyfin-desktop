@@ -31,7 +31,7 @@ bool OESystemComponent::componentInitialize()
   {
     bool Enabled = SystemdManager::isEnabled(services[service]);
     qCritical() << "Service " << services[service].Name << " enabled :" << Enabled;
-    SettingsComponent::Get().setValue(SETTINGS_SECTION_SYSTEM,
+    SettingsComponent::Get().setValueInternal(SETTINGS_SECTION_SYSTEM,
                                       services[service].Name + "_enabled",
                                       Enabled);
   }

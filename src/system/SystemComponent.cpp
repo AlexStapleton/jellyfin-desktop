@@ -268,9 +268,17 @@ QSslConfiguration SystemComponent::getSSLConfiguration()
   } else if (SettingsComponent::Get().autodetectCertBundle()) {
     QString certPath = SettingsComponent::Get().detectCertBundlePath();
     if (!certPath.isEmpty()) {
-      QList<QSslCertificate> certs = QSslCertificate::fromPath(certPath);
-      if (!certs.isEmpty()) {
-        sslConfig.setCaCertificates(certs);
+      // Parsing a system bundle takes tens of milliseconds on the GUI thread, and this
+      // runs for every connectivity check and artwork request. The path is fixed for
+      // the run (detectCertBundlePath caches it), so parse it once.
+      static QString parsedPath;
+      static QList<QSslCertificate> parsedCerts;
+      if (parsedPath != certPath) {
+        parsedCerts = QSslCertificate::fromPath(certPath);
+        parsedPath = certPath;
+      }
+      if (!parsedCerts.isEmpty()) {
+        sslConfig.setCaCertificates(parsedCerts);
       }
     }
   }
@@ -577,13 +585,16 @@ void SystemComponent::openExternalUrl(const QString& url)
     qWarning() << "Refused to open a link with scheme" << QUrl(url).scheme();
     return;
   }
-  QDesktopServices::openUrl(QUrl(url, QUrl::StrictMode));
+  // TolerantMode (the default) percent-encodes spaces, "|", "{}" and stray "%" in raw
+  // href values from server content instead of rejecting the link. Only the scheme and
+  // host decide whether it opens.
+  QDesktopServices::openUrl(QUrl(url));
 }
 
 /////////////////////////////////////////////////////////////////////////////////////////
 bool SystemComponent::isAllowedExternalUrl(const QString& url)
 {
-  const QUrl parsed(url, QUrl::StrictMode);
+  const QUrl parsed(url);
   if (!parsed.isValid())
     return false;
   const QString scheme = parsed.scheme().toLower();
@@ -723,7 +734,19 @@ void SystemComponent::checkForUpdates()
     return;
   }
 
-  QNetworkAccessManager *manager = new QNetworkAccessManager(this);
+  if (m_updateCheckDone)
+  {
+    // Answer the new page the same way a fresh check would, after it has connected.
+    if (!m_latestReleaseUrl.isEmpty())
+    {
+      const QString url = m_latestReleaseUrl;
+      QTimer::singleShot(0, this, [this, url]() { emit updateInfoEmitted(url); });
+    }
+    return;
+  }
+  if (m_updateCheckRunning)
+    return;
+  m_updateCheckRunning = true;
 
   // The REST API lists pre-releases too (the fork only publishes pre-releases, which
   // /releases/latest skips). Newest first; the page decides whether it is newer.
@@ -733,9 +756,9 @@ void SystemComponent::checkForUpdates()
   req.setHeader(QNetworkRequest::UserAgentHeader, getUserAgent());
   req.setRawHeader("Accept", "application/vnd.github+json");
 
-  connect(manager, &QNetworkAccessManager::finished, this, &SystemComponent::updateInfoHandler);
-  connect(manager, &QNetworkAccessManager::finished, manager, &QObject::deleteLater);
-  manager->get(req);
+  QNetworkReply* reply = m_networkManager->get(req);
+  setReplyTimeout(reply, NETWORK_REQUEST_TIMEOUT_MS);
+  connect(reply, &QNetworkReply::finished, this, [this, reply]() { updateInfoHandler(reply); });
 #endif
 }
 
@@ -743,13 +766,16 @@ void SystemComponent::checkForUpdates()
 void SystemComponent::updateInfoHandler(QNetworkReply* reply)
 {
   reply->deleteLater();
+  m_updateCheckRunning = false;
 
   if (reply->error() != QNetworkReply::NoError)
   {
+    // Not cached: the next page load tries again.
     qWarning() << "Update check failed:" << reply->errorString();
     return;
   }
 
+  m_updateCheckDone = true;
   const QString url = newestReleaseUrl(reply->readAll(), UPDATE_REPOSITORY);
   if (url.isEmpty())
   {
@@ -757,6 +783,7 @@ void SystemComponent::updateInfoHandler(QNetworkReply* reply)
     return;
   }
   qDebug() << "Update check: newest release is" << url;
+  m_latestReleaseUrl = url;
   emit updateInfoEmitted(url);
 }
 

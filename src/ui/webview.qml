@@ -346,16 +346,26 @@ Window
       return String(url).toLowerCase().indexOf("qrc:") === 0;
     }
 
+    //
+    // The origin the bundled page moved to is the user's server. Moving back to it always
+    // stays in the window: a sign-in page (SSO identity provider) on another site sends
+    // the user back to the server with a script, which Chromium also reports as a link.
+    property string serverOrigin: ""
+
     function opensInSystemBrowser(navigationType, isMainFrame, targetUrl, currentUrl)
     {
       return isMainFrame &&
              navigationType === WebEngineNavigationRequest.LinkClickedNavigation &&
              !isBundledPage(currentUrl) &&
-             originOf(targetUrl) !== originOf(currentUrl);
+             originOf(targetUrl) !== originOf(currentUrl) &&
+             originOf(targetUrl) !== serverOrigin;
     }
 
     onNavigationRequested: function(request)
     {
+      if (request.isMainFrame && isBundledPage(web.url) && !isBundledPage(request.url))
+        serverOrigin = originOf(request.url);
+
       if (opensInSystemBrowser(request.navigationType, request.isMainFrame, request.url, web.url))
       {
         console.log("Opening link to another site in the system browser");

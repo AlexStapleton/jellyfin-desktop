@@ -134,6 +134,11 @@ private:
   void setReplyTimeout(QNetworkReply* reply, int ms);
 
   QNetworkAccessManager* m_networkManager;
+  // One update check per run: the page asks on every load, and the GitHub API allows
+  // 60 unauthenticated requests an hour. Later pages get the cached answer.
+  bool m_updateCheckRunning = false;
+  bool m_updateCheckDone = false;
+  QString m_latestReleaseUrl;
   PlatformType m_platformType;
   PlatformArch m_platformArch;
   bool m_doLogMessages;

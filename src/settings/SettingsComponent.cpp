@@ -70,7 +70,7 @@ void SettingsComponent::cycleSettingCommand(const QString& args)
     {
       QVariant currentValue = section->value(valueName);
       auto nextValue = !currentValue.toBool();
-      setValue(sectionID, valueName, nextValue);
+      setValueInternal(sectionID, valueName, nextValue);
       qDebug() << "Setting" << settingName << "to " << (nextValue ? "Enabled" : "Disabled");
       emit SystemComponent::Get().settingsMessage(valueName, nextValue ? "Enabled" : "Disabled");
       return;
@@ -96,7 +96,7 @@ void SettingsComponent::cycleSettingCommand(const QString& args)
   auto nextSetting = values[nextValueIndex].toMap();
   auto nextValue = nextSetting["value"];
   qDebug() << "Setting" << settingName << "to" << nextValue;
-  setValue(sectionID, valueName, nextValue);
+  setValueInternal(sectionID, valueName, nextValue);
   emit SystemComponent::Get().settingsMessage(valueName, nextSetting["title"].toString());
 }
 
@@ -135,7 +135,7 @@ void SettingsComponent::setSettingCommand(const QString& args)
     return;
   }
   qDebug() << "Setting" << settingName << "to" << value;
-  setValue(sectionID, valueName, value);
+  setValueInternal(sectionID, valueName, value);
   emit SystemComponent::Get().settingsMessage(valueName, value.toString());
 }
 
@@ -168,8 +168,10 @@ QVariant SettingsComponent::allValues(const QString& section)
   }
   else
   {
-    // look for the value in the webclient section
-    return m_sections[SETTINGS_SECTION_WEBCLIENT]->value(section);
+    // look for the value in the webclient section. It only exists once setValues has
+    // created it; operator[] would insert a null section and dereference it.
+    SettingsSection* webclient = m_sections.value(SETTINGS_SECTION_WEBCLIENT, nullptr);
+    return webclient ? webclient->value(section) : QVariant();
   }
 }
 
@@ -414,7 +416,18 @@ void SettingsComponent::setValue(const QString& sectionID, const QString &key, c
     }
   }
 
+  setValueInternal(sectionID, key, value);
+}
+
+///////////////////////////////////////////////////////////////////////////////////////////////////
+void SettingsComponent::setValueInternal(const QString& sectionID, const QString& key, const QVariant& value)
+{
   SettingsSection* section = getSection(sectionID);
+  if (!section)
+  {
+    qWarning() << "Can't set" << key << "in unknown settings section" << sectionID;
+    return;
+  }
   section->setValue(key, value);
   saveSection(section);
 }
@@ -449,7 +462,7 @@ void SettingsComponent::setValues(const QVariantMap& options)
   }
   else if (values.typeId() == QMetaType::QString)
   {
-    setValue(SETTINGS_SECTION_WEBCLIENT, key, values);
+    setValueInternal(SETTINGS_SECTION_WEBCLIENT, key, values);
   }
   else
   {
@@ -476,7 +489,9 @@ void SettingsComponent::removeValue(const QString &sectionOrKey)
   {
     // we want to remove a root key from webclient
     // which is stored in webclient section
-    section = m_sections[SETTINGS_SECTION_WEBCLIENT];
+    section = m_sections.value(SETTINGS_SECTION_WEBCLIENT, nullptr);
+    if (!section)
+      return;
     section->resetValue(sectionOrKey);
     saveSection(section);
   }
@@ -883,13 +898,13 @@ void SettingsComponent::setCommandLineValues(const QStringList& values)
   for (const QString& value : values)
   {
     if (value == "fullscreen")
-      setValue(SETTINGS_SECTION_MAIN, "fullscreen", true);
+      setValueInternal(SETTINGS_SECTION_MAIN, "fullscreen", true);
     else if (value == "windowed")
-      setValue(SETTINGS_SECTION_MAIN, "fullscreen", false);
+      setValueInternal(SETTINGS_SECTION_MAIN, "fullscreen", false);
     else if (value == "desktop")
-      setValue(SETTINGS_SECTION_MAIN, "layout", "desktop");
+      setValueInternal(SETTINGS_SECTION_MAIN, "layout", "desktop");
     else if (value == "tv")
-      setValue(SETTINGS_SECTION_MAIN, "layout", "tv");
+      setValueInternal(SETTINGS_SECTION_MAIN, "layout", "tv");
     else if (value == "ignore-certificate-errors")
       m_cliIgnoreSSLErrors = true;
   }

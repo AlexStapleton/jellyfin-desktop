@@ -66,6 +66,9 @@ public:
 
   // Native-only writes. These are not invokable from the page: any web page shown in
   // the view can reach invokable methods through the web channel.
+  // Writes any registered setting, hidden ones included (command line, input-map host
+  // commands, native components).
+  void setValueInternal(const QString& sectionID, const QString& key, const QVariant& value);
   void setValues(const QVariantMap& options);
   // Note: the naming "remove" is a lie - it will remove the affected keys only if they are not
   //       declared in settings_descriptions.json. Also, sections are never removed, even if they

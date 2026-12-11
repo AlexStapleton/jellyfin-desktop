@@ -219,6 +219,9 @@ void TestSystemComponent::testExternalUrlSchemes_data()
   QTest::newRow("http") << "http://example.test/" << true;
   QTest::newRow("mailto") << "mailto:someone@example.test" << true;
   QTest::newRow("upper-case scheme") << "HTTPS://example.test/" << true;
+  QTest::newRow("space and pipe in path") << "https://example.test/a b|c" << true;
+  QTest::newRow("stray percent") << "https://example.test/100%" << true;
+  QTest::newRow("ms-msdt with spaces") << "ms-msdt:/id PCWDiagnostic /skip force" << false;
   QTest::newRow("file share program") << "file://server/share/setup.exe" << false;
   QTest::newRow("local file") << "file:///C:/Windows/System32/calc.exe" << false;
   QTest::newRow("ms-msdt") << "ms-msdt:/id PCWDiagnostic" << false;

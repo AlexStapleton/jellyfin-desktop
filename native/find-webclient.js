@@ -173,8 +173,23 @@ document.addEventListener('keydown', (e) => {
 });
 
 // Auto-connect on load
-(() => {
+(async () => {
     console.log('Auto-connect: starting');
+
+    // jmpInfo.settings starts as a snapshot (the cached user script, or this page's
+    // sessionStorage), which still holds the old server after "Reset Saved Server".
+    // initCompleted replaces it with the native values, so wait for it. The timeout
+    // keeps the chooser usable if the web channel never comes up.
+    if (window.initCompleted) {
+        await Promise.race([
+            window.initCompleted,
+            new Promise(resolve => setTimeout(resolve, 3000))
+        ]);
+    }
+
+    if (connectionAttempt) {
+        return; // the user started connecting while we waited
+    }
 
     const savedServer = window.jmpInfo?.settings?.main?.userWebClient;
     console.log('Auto-connect: savedServer =', savedServer);

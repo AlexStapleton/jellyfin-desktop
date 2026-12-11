@@ -1293,7 +1293,7 @@ void PlayerComponent::updateAudioDevice()
   {
     qWarning() << "Invalid audio device setting" << deviceValue << "- resetting to auto";
     deviceValue = QString("auto");
-    SettingsComponent::Get().setValue(SETTINGS_SECTION_AUDIO, "device", deviceValue);
+    SettingsComponent::Get().setValueInternal(SETTINGS_SECTION_AUDIO, "device", deviceValue);
   }
 
   QString device = deviceValue.toString();
