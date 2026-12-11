@@ -29,9 +29,12 @@ class PlayerComponent : public ComponentBase
   DEFINE_SINGLETON(PlayerComponent);
 
 public:
-  // Custom mpv options ("other" settings section) that are safe to apply. Options that
-  // run programs, load scripts, open control channels or write files are refused.
-  static bool isAllowedCustomMpvOption(const QString& option);
+  // Custom mpv options ("other" settings section): only an allow-list of video, audio and
+  // subtitle tuning options is applied, see the .cpp for the rule. The value is needed
+  // for "profile", which only accepts mpv's built-in profiles.
+  static bool isAllowedCustomMpvOption(const QString& option, const QString& value);
+  // The option name as mpv knows it: trimmed, lower case, without a leading "--".
+  static QString normalizedCustomMpvOption(const QString& option);
 
   const char* componentName() override { return "player"; }
   bool componentExport() override { return true; }

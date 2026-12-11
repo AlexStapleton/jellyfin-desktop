@@ -1596,30 +1596,115 @@ void PlayerComponent::setVideoConfiguration()
 
 
 ///////////////////////////////////////////////////////////////////////////////////////////////////
-// The custom mpv configuration ("other" section) is a setting the page can change, so
-// options that run programs, load scripts, open control channels or write files are
-// refused. Everything else (video/audio/subtitle tuning) is still allowed.
-bool PlayerComponent::isAllowedCustomMpvOption(const QString& option)
+QString PlayerComponent::normalizedCustomMpvOption(const QString& option)
 {
   QString key = option.trimmed().toLower();
   if (key.startsWith("--"))
     key = key.mid(2);
+  return key;
+}
 
-  static const QStringList blocked = {
-    "script", "scripts", "scripts-append", "scripts-add", "scripts-set", "scripts-pre",
-    "scripts-clr", "scripts-remove", "scripts-toggle", "load-scripts", "script-opts",
-    "script-opts-append", "script-opts-add", "script-opts-set", "script-opts-remove",
-    "ytdl", "ytdl-path", "ytdl-format", "ytdl-raw-options", "input-ipc-server",
-    "input-ipc-client", "input-conf", "input-commands", "include", "config", "config-dir",
-    "use-filedir-conf", "log-file", "dump-stats", "stream-record", "record-file", "o",
-    "screenshot-directory", "screenshot-dir", "watch-later-directory", "watch-later-dir",
-    "save-position-on-quit",
+///////////////////////////////////////////////////////////////////////////////////////////////////
+// The custom mpv configuration ("other" section) is a setting the page can change, so it
+// is limited to an allow-list of video, audio and subtitle tuning options. mpv has
+// hundreds of options and many of them run programs, load scripts or filter graphs,
+// open control channels, read or write arbitrary files (stream-dump, ao-pcm-file,
+// vo-image-outdir, cache dirs, ...) or pick output drivers, so a block list can't keep
+// up. The rule, in order:
+//  1. the key is normalised (trimmed, lower case, no leading "--");
+//  2. keys containing "/" are refused: they are property paths such as
+//     "options/<name>" or "file-local-options/<name>" that reach any option;
+//  3. keys containing one of kDeniedParts (file, path, dir, script, ...) or ending in
+//     "-o" (free-form libav option strings) are refused, even inside an allowed family;
+//  4. the key must be in kAllowedNames or start with one of kAllowedPrefixes;
+//  5. "profile" only accepts mpv's built-in profiles, as other profiles come from
+//     config files.
+// Anything else is ignored (and logged by the caller).
+bool PlayerComponent::isAllowedCustomMpvOption(const QString& option, const QString& value)
+{
+  const QString key = normalizedCustomMpvOption(option);
+  if (key.isEmpty() || key.contains('/'))
+    return false;
+
+  static const QStringList kDeniedParts = {
+    "file", "path", "dir", "script", "ipc", "dump", "record", "log", "lavfi", "input-",
+    "opts", "device", "cache-on-disk", "sub-ass-styles", "sub-demuxer",
   };
-  if (blocked.contains(key))
+  // "profile" contains "file"; path-taking icc-profile is still refused by step 4.
+  QString scanned = key;
+  scanned.remove("profile");
+  for (const QString& part : kDeniedParts)
+    if (scanned.contains(part))
+      return false;
+  if (key.endsWith("-o"))
     return false;
-  if (key.startsWith("script") || key.startsWith("ytdl") || key.startsWith("input-ipc"))
-    return false;
-  return true;
+
+  if (key == "profile")
+  {
+    static const QStringList kBuiltinProfiles = {
+      "high-quality", "gpu-hq", "fast", "sw-fast", "low-latency",
+    };
+    const QStringList profiles = value.trimmed().toLower().split(',', Qt::SkipEmptyParts);
+    if (profiles.isEmpty())
+      return false;
+    for (const QString& profile : profiles)
+      if (!kBuiltinProfiles.contains(profile.trimmed()))
+        return false;
+    return true;
+  }
+
+  static const QSet<QString> kAllowedNames = {
+    // Scaling, dithering, debanding, interpolation
+    "scale", "cscale", "dscale", "tscale", "scaler-resizes-only", "correct-downscaling",
+    "linear-downscaling", "linear-upscaling", "sigmoid-upscaling", "sigmoid-center",
+    "sigmoid-slope", "deband", "sharpen", "dither", "dither-depth", "dither-size-fruit",
+    "temporal-dither", "temporal-dither-period", "error-diffusion", "interpolation",
+    "interpolation-threshold", "interpolation-preserve", "blend-subtitles", "fbo-format",
+    // Colour, HDR and tone mapping
+    "target-prim", "target-trc", "target-peak", "target-contrast", "target-gamut",
+    "target-colorspace-hint", "inverse-tone-mapping", "gamut-mapping-mode", "gamut-warning",
+    "gamut-clipping", "allow-delayed-peak-detect", "icc-profile-auto", "icc-intent",
+    "icc-3dlut-size", "icc-force-contrast", "icc-use-luma", "use-embedded-icc-profile",
+    "gamma-factor", "gamma-auto", "video-output-levels", "brightness", "contrast",
+    "saturation", "gamma", "hue",
+    // Video geometry and timing
+    "deinterlace", "framedrop", "keepaspect", "keepaspect-window", "video-unscaled",
+    "panscan", "video-zoom", "video-pan-x", "video-pan-y", "video-align-x", "video-align-y",
+    "video-scale-x", "video-scale-y", "video-rotate", "video-aspect-override",
+    "video-aspect-method", "video-crop", "video-sync", "display-fps-override",
+    "override-display-fps", "video-timing-offset", "video-latency-hacks",
+    // Decoding and GPU backend (the vo option stays refused: some outputs write files)
+    "hwdec", "hwdec-codecs", "hwdec-extra-frames", "hwdec-image-format", "gpu-api",
+    "gpu-context", "gpu-hwdec-interop", "vd-apply-cropping",
+    // Audio
+    "audio-channels", "audio-normalize-downmix", "audio-pitch-correction", "audio-delay",
+    "audio-samplerate", "audio-format", "audio-exclusive", "audio-buffer",
+    "audio-stream-silence", "volume-max", "gapless-audio", "replaygain",
+    "replaygain-preamp", "replaygain-clip", "replaygain-fallback",
+    // Subtitles and track selection
+    "secondary-sid", "secondary-sub-visibility", "slang", "alang", "embeddedfonts",
+    "stretch-dvd-subs", "stretch-image-subs-to-screen", "image-subs-video-resolution",
+    "teletext-page",
+    // Cache and seeking
+    "cache", "cache-secs", "cache-pause", "cache-pause-initial", "cache-pause-wait",
+    "demuxer-max-bytes", "demuxer-max-back-bytes", "demuxer-readahead-secs",
+    "demuxer-hysteresis-secs", "demuxer-seekable-cache", "demuxer-donate-buffer",
+    "stream-buffer-size", "force-seekable", "hr-seek", "hr-seek-framedrop",
+    "hr-seek-demuxer-offset",
+  };
+  if (kAllowedNames.contains(key))
+    return true;
+
+  static const QStringList kAllowedPrefixes = {
+    "scale-", "cscale-", "dscale-", "tscale-", "deband-", "tone-mapping", "hdr-",
+    "video-sync-", "sws-", "zimg-", "vd-lavc-", "vd-queue-", "ad-lavc-", "ad-queue-",
+    "audio-resample-", "sub-", "subs-", "osd-",
+  };
+  for (const QString& prefix : kAllowedPrefixes)
+    if (key.startsWith(prefix))
+      return true;
+
+  return false;
 }
 
 ///////////////////////////////////////////////////////////////////////////////////////////////////
@@ -1639,13 +1724,13 @@ void PlayerComponent::setOtherConfiguration()
     {
       QString configurationKey = configuration.left(splitIndex).remove(QRegularExpression("^([\"]+)")).remove(QRegularExpression("([\"]+)$"));
       QString configurationValue = configuration.right(configurationLength - splitIndex - 1).remove(QRegularExpression("^([\"]+)")).remove(QRegularExpression("([\"]+)$"));
-      if (!isAllowedCustomMpvOption(configurationKey))
+      if (!isAllowedCustomMpvOption(configurationKey, configurationValue))
       {
         qWarning() << "Ignoring custom mpv option" << configurationKey
-                   << "- it can run programs, load scripts or write files";
+                   << "- only video, audio and subtitle tuning options are accepted";
         continue;
       }
-      m_mpv->setProperty( configurationKey, configurationValue);
+      m_mpv->setProperty(normalizedCustomMpvOption(configurationKey), configurationValue);
     }
   }
 }

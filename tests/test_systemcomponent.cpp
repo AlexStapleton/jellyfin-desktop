@@ -17,6 +17,7 @@ private slots:
   void testWebBridgeHidesNativeOnlyMethods();
   void testExternalUrlSchemes_data();
   void testExternalUrlSchemes();
+  void testCustomMpvOptions_data();
   void testCustomMpvOptions();
   void testNewestReleaseUrl();
   void testPlaybackArtworkUrl_data();
@@ -238,14 +239,55 @@ void TestSystemComponent::testExternalUrlSchemes()
   QCOMPARE(SystemComponent::isAllowedExternalUrl(url), allowed);
 }
 
+void TestSystemComponent::testCustomMpvOptions_data()
+{
+  QTest::addColumn<QString>("key");
+  QTest::addColumn<QString>("value");
+  QTest::addColumn<bool>("allowed");
+
+  // Video, audio and subtitle tuning is accepted.
+  QTest::newRow("deband") << "deband" << "yes" << true;
+  QTest::newRow("--deband") << "--deband" << "yes" << true;
+  QTest::newRow("scale") << "scale" << "ewa_lanczossharp" << true;
+  QTest::newRow("scale-antiring") << "scale-antiring" << "0.7" << true;
+  QTest::newRow("tone-mapping") << "tone-mapping" << "bt.2390" << true;
+  QTest::newRow("sub-border-size") << "sub-border-size" << "5" << true;
+  QTest::newRow("sub-font-size") << "Sub-Font-Size " << "40" << true;
+  QTest::newRow("hwdec") << "hwdec" << "auto" << true;
+  QTest::newRow("volume-max") << "volume-max" << "150" << true;
+  QTest::newRow("icc-profile-auto") << "icc-profile-auto" << "yes" << true;
+  QTest::newRow("cache-secs") << "cache-secs" << "60" << true;
+  QTest::newRow("profile builtin") << "profile" << "high-quality" << true;
+  QTest::newRow("profile gpu-hq") << "profile" << "gpu-hq" << true;
+  QTest::newRow("profile list") << "profile" << "fast,sw-fast" << true;
+
+  // Property paths reach any option.
+  QTest::newRow("options/") << "options/input-ipc-server" << "/tmp/x" << false;
+  QTest::newRow("file-local-options/") << "file-local-options/stream-record" << "/tmp/x" << false;
+  QTest::newRow("options/deband") << "options/deband" << "yes" << false;
+  // Programs, scripts, control channels, file output, filter graphs, config files.
+  for (const char* bad : {"stream-dump", "stream-record", "ao", "ao-pcm-file", "vo", "vo-image-outdir",
+                          "vf", "af", "lavfi-complex", "demuxer-cache-dir", "cache-on-disk",
+                          "input-file", "input-ipc-server", "--input-commands", "screenshot-template",
+                          "screenshot-directory", "script", "scripts", "Scripts-Append", "script-opts",
+                          "ytdl", "ytdl-path", "log-file", "include", "config-dir", "sub-file-paths",
+                          "sub-files", "sub-ass-styles", "sub-fonts-dir", "vd-lavc-o", "ad-lavc-o",
+                          "demuxer-lavf-o", "icc-profile", "icc-cache-dir", "gpu-shader-cache-dir",
+                          "glsl-shaders", "watch-later-dir", " load-scripts ", "o", "audio-device",
+                          "", "--"})
+    QTest::newRow(bad) << bad << "x" << false;
+  QTest::newRow("profile custom") << "profile" << "my-profile" << false;
+  QTest::newRow("profile pseudo-gui") << "profile" << "pseudo-gui" << false;
+  QTest::newRow("profile mixed") << "profile" << "high-quality,my-profile" << false;
+  QTest::newRow("profile empty") << "profile" << "" << false;
+}
+
 void TestSystemComponent::testCustomMpvOptions()
 {
-  for (const char* ok : {"profile", "deband", "scale", "glsl-shaders", "sub-font-size", "hwdec", "volume-max"})
-    QVERIFY2(PlayerComponent::isAllowedCustomMpvOption(ok), ok);
-  for (const char* bad : {"script", "scripts", "Scripts-Append", "script-opts", "ytdl-path", "input-ipc-server",
-                          "--input-commands", "include", "config-dir", "log-file", "stream-record", "o",
-                          "screenshot-directory", "watch-later-dir", " load-scripts "})
-    QVERIFY2(!PlayerComponent::isAllowedCustomMpvOption(bad), bad);
+  QFETCH(QString, key);
+  QFETCH(QString, value);
+  QFETCH(bool, allowed);
+  QCOMPARE(PlayerComponent::isAllowedCustomMpvOption(key, value), allowed);
 }
 
 void TestSystemComponent::testNewestReleaseUrl()

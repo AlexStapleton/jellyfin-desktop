@@ -705,7 +705,7 @@
       {
         "value": "other_conf",
         "display_name": "Manual MPV Configuration",
-        "help": "Configuration must be supplied in the same format as mpv.conf, with each configuration on a new line. i.e. \"sub-border-size=5\". Removing all set values of a configuration, from both here and the settings above, will only restore it to default once Jellyfin has restarted.",
+        "help": "Configuration must be supplied in the same format as mpv.conf, with each configuration on a new line. i.e. \"sub-border-size=5\". Only video, audio and subtitle tuning options are accepted; other options are ignored and logged. Removing all set values of a configuration, from both here and the settings above, will only restore it to default once Jellyfin has restarted.",
         "input_type": "textarea",
         "default": ""
       }
