@@ -260,8 +260,11 @@ void SettingsComponent::loadConf(const QString& path, bool storage)
 
   if (version != m_settingsVersion)
   {
-    // version 0 means file doesn't exist or is empty - skip backup/warning
-    if (version != 0)
+    // Version 0 means the file is missing, empty or unreadable (a parse error also
+    // gives an empty object). Keep a copy of anything that has content: it holds
+    // the saved server and every preference, and defaults are about to replace it.
+    const QFileInfo existing(path);
+    if (version != 0 || (existing.exists() && existing.size() > 0))
     {
       QString backup = path + ".broken";
       QFile::remove(backup);

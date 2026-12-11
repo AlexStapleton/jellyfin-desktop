@@ -22,6 +22,9 @@ class inputPlugin {
         this.durationCheckInterval = null;
         this.positionUpdateInterval = null;
         this.attachedPlayer = null;
+        this.playerHandlers = [];
+        this.managerHandlers = [];
+        this.onPlaybackStart = null;
 
         (async () => {
             const api = await window.apiPromise;
@@ -153,11 +156,15 @@ class inputPlugin {
                     });
                 }
 
-                window.Events.on(playbackManager, 'playlistitemremove', updateQueueState);
-                window.Events.on(playbackManager, 'playlistitemadd', updateQueueState);
-                window.Events.on(playbackManager, 'playlistitemchange', updateQueueState);
+                const onManager = (name, handler) => {
+                    this.managerHandlers.push([name, handler]);
+                    window.Events.on(playbackManager, name, handler);
+                };
+                onManager('playlistitemremove', updateQueueState);
+                onManager('playlistitemadd', updateQueueState);
+                onManager('playlistitemchange', updateQueueState);
 
-                window.Events.on(playbackManager, 'playbackstop', function(e, playbackStopInfo) {
+                onManager('playbackstop', function(e, playbackStopInfo) {
                     updateQueueState();
 
                     const isNavigating = !!(playbackStopInfo && playbackStopInfo.nextMediaType);
@@ -167,7 +174,7 @@ class inputPlugin {
                 globalListenersAttached = true;
             }
 
-            window.Events.on(playbackManager, 'playbackstart', (e, player) => {
+            this.onPlaybackStart = (e, player) => {
                 if (!player) return;
 
                 const state = playbackManager.getPlayerState();
@@ -202,31 +209,28 @@ class inputPlugin {
                 };
 
                 if (player !== this.attachedPlayer) {
-                    if (this.attachedPlayer) {
-                        window.Events.off(this.attachedPlayer, 'shufflequeuemodechange');
-                        window.Events.off(this.attachedPlayer, 'repeatmodechange');
-                        window.Events.off(this.attachedPlayer, 'playing');
-                        window.Events.off(this.attachedPlayer, 'pause');
-                        window.Events.off(this.attachedPlayer, 'playbackstop');
-                        window.Events.off(this.attachedPlayer, 'volumechange');
-                        window.Events.off(this.attachedPlayer, 'ratechange');
-                        window.Events.off(this.attachedPlayer, 'timeupdate');
-                    }
+                    this.detachPlayer();
 
                     this.attachedPlayer = player;
+                    // Jellyfin Web's Events.off removes nothing without the handler, so
+                    // keep each one to remove it again when the player changes.
+                    const on = (name, handler) => {
+                        this.playerHandlers.push([name, handler]);
+                        window.Events.on(player, name, handler);
+                    };
 
-                    window.Events.on(player, 'shufflequeuemodechange', () => {
+                    on('shufflequeuemodechange', () => {
                         const mode = playbackManager.getQueueShuffleMode();
                         const enabled = (mode === 'Shuffle');
                         api.player.notifyShuffleChange(enabled);
                     });
 
-                    window.Events.on(player, 'repeatmodechange', () => {
+                    on('repeatmodechange', () => {
                         const mode = playbackManager.getRepeatMode();
                         api.player.notifyRepeatChange(mode);
                     });
 
-                    window.Events.on(player, 'playing', () => {
+                    on('playing', () => {
                         api.player.notifyPlaybackState('Playing');
 
                         updateQueueState();
@@ -262,13 +266,18 @@ class inputPlugin {
                         }, 500);
                     });
 
-                    window.Events.on(player, 'pause', () => {
+                    on('pause', () => {
                         api.player.notifyPlaybackState('Paused');
                         api.player.notifyRateChange(0.0);
 
                         if (this.durationCheckInterval) {
                             clearInterval(this.durationCheckInterval);
                             this.durationCheckInterval = null;
+                        }
+                        // The position doesn't move while paused; 'playing' restarts this.
+                        if (this.positionUpdateInterval) {
+                            clearInterval(this.positionUpdateInterval);
+                            this.positionUpdateInterval = null;
                         }
 
                         const currentPos = playbackManager.currentTime();
@@ -277,7 +286,7 @@ class inputPlugin {
                         }
                     });
 
-                    window.Events.on(player, 'playbackstop', () => {
+                    on('playbackstop', () => {
                         if (this.durationCheckInterval) {
                             clearInterval(this.durationCheckInterval);
                             this.durationCheckInterval = null;
@@ -292,21 +301,21 @@ class inputPlugin {
                         lastReportedPosition = 0;
                     });
 
-                    window.Events.on(player, 'volumechange', () => {
+                    on('volumechange', () => {
                         if (player && typeof player.getVolume === 'function') {
                             const volume = player.getVolume();
                             api.player.notifyVolumeChange(volume / 100.0);
                         }
                     });
 
-                    window.Events.on(player, 'ratechange', () => {
+                    on('ratechange', () => {
                         if (player && typeof player.getPlaybackRate === 'function') {
                             const rate = player.getPlaybackRate();
                             api.player.notifyRateChange(rate);
                         }
                     });
 
-                    window.Events.on(player, 'timeupdate', () => {
+                    on('timeupdate', () => {
                         const positionMs = playbackManager.currentTime();
                         if (positionMs !== undefined && positionMs !== null) {
                             const positionDiff = Math.abs(positionMs - lastReportedPosition);
@@ -321,10 +330,21 @@ class inputPlugin {
                         }
                     });
                 }
-            });
+            };
+            window.Events.on(playbackManager, 'playbackstart', this.onPlaybackStart);
 
             api.system.hello("jmpInputPlugin");
         })();
+    }
+
+    detachPlayer() {
+        if (this.attachedPlayer) {
+            for (const [name, handler] of this.playerHandlers) {
+                window.Events.off(this.attachedPlayer, name, handler);
+            }
+        }
+        this.playerHandlers = [];
+        this.attachedPlayer = null;
     }
 
     destroy() {
@@ -338,23 +358,18 @@ class inputPlugin {
             this.positionUpdateInterval = null;
         }
 
-        if (this.attachedPlayer) {
-            window.Events.off(this.attachedPlayer, 'shufflequeuemodechange');
-            window.Events.off(this.attachedPlayer, 'repeatmodechange');
-            window.Events.off(this.attachedPlayer, 'playing');
-            window.Events.off(this.attachedPlayer, 'pause');
-            window.Events.off(this.attachedPlayer, 'playbackstop');
-            window.Events.off(this.attachedPlayer, 'volumechange');
-            window.Events.off(this.attachedPlayer, 'timeupdate');
-            this.attachedPlayer = null;
-        }
+        this.detachPlayer();
 
         if (window.playbackManager) {
-            window.Events.off(window.playbackManager, 'playlistitemremove');
-            window.Events.off(window.playbackManager, 'playlistitemadd');
-            window.Events.off(window.playbackManager, 'playlistitemchange');
-            window.Events.off(window.playbackManager, 'playbackstop');
+            for (const [name, handler] of this.managerHandlers) {
+                window.Events.off(window.playbackManager, name, handler);
+            }
+            if (this.onPlaybackStart) {
+                window.Events.off(window.playbackManager, 'playbackstart', this.onPlaybackStart);
+                this.onPlaybackStart = null;
+            }
         }
+        this.managerHandlers = [];
 
         console.log('SystemMedia: inputPlugin destroyed and cleaned up');
     }

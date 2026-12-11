@@ -128,7 +128,15 @@ void TestSystemComponent::testExtractBaseUrl_data()
 
   QTest::newRow("IPv6 address")
     << "http://[::1]:8096/web/"
-    << "http://::1:8096";
+    << "http://[::1]:8096";
+
+  QTest::newRow("IPv6 ULA address with path")
+    << "http://[fd00::10]:8096/jellyfin/web/index.html"
+    << "http://[fd00::10]:8096/jellyfin";
+
+  QTest::newRow("IPv6 address without port or /web")
+    << "https://[2001:db8::1]/"
+    << "https://[2001:db8::1]";
 
   // Edge cases - malformed/empty
   QTest::newRow("empty string")

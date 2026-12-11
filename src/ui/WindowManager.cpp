@@ -327,7 +327,9 @@ void WindowManager::onVisibilityChanged(QWindow::Visibility visibility)
            << "m_previousVisibility=" << m_previousVisibility;
 
   bool isFS = (visibility == QWindow::FullScreen);
-  bool wasFS = (m_previousVisibility == QWindow::FullScreen);
+  // m_previousVisibility never holds FullScreen (it remembers the state to restore),
+  // so track the last fullscreen state separately.
+  bool wasFS = m_lastFullScreen;
 
   // Kiosk mode: force back to fullscreen if user tried to exit
   if (!isFS)
@@ -355,6 +357,7 @@ void WindowManager::onVisibilityChanged(QWindow::Visibility visibility)
   // Update fullscreen setting (in-memory only) when state changes
   if (isFS != wasFS)
   {
+    m_lastFullScreen = isFS;
     SettingsSection* section = SettingsComponent::Get().getSection(SETTINGS_SECTION_MAIN);
     if (section)
       section->setValueNoSave("fullscreen", isFS);
@@ -845,7 +848,7 @@ QScreen* WindowManager::findCurrentScreen()
 ///////////////////////////////////////////////////////////////////////////////////////////////////
 QScreen* WindowManager::loadLastScreen()
 {
-  QString screenName = SettingsComponent::Get().value(SETTINGS_SECTION_STATE, "lastusedscreen").toString();
+  QString screenName = SettingsComponent::Get().value(SETTINGS_SECTION_STATE, screenNameKey()).toString();
 
   if (screenName.isEmpty())
     return QGuiApplication::primaryScreen();

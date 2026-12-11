@@ -221,6 +221,12 @@ QString SystemComponent::extractBaseUrl(const QString& url)
   QUrl parsedUrl(url);
   QString path = parsedUrl.path();
 
+  // QUrl::host() drops the brackets of an IPv6 literal; put them back, or
+  // "http://[fd00::10]:8096" would become the invalid "http://fd00::10:8096".
+  QString host = parsedUrl.host();
+  if (host.contains(':'))
+    host = "[" + host + "]";
+
   // Find last occurrence of "/web" in path only (case-insensitive)
   qsizetype webIndex = path.toLower().lastIndexOf("/web");
 
@@ -229,7 +235,7 @@ QString SystemComponent::extractBaseUrl(const QString& url)
     path = path.left(webIndex);
 
     // Build URL without fragment/query
-    QString result = parsedUrl.scheme() + "://" + parsedUrl.host();
+    QString result = parsedUrl.scheme() + "://" + host;
     int port = parsedUrl.port();
     if (port != -1 &&
         !((parsedUrl.scheme() == "https" && port == 443) ||
@@ -241,7 +247,7 @@ QString SystemComponent::extractBaseUrl(const QString& url)
   }
 
   // Fallback to origin (scheme://host:port, excluding default ports and userinfo)
-  QString origin = parsedUrl.scheme() + "://" + parsedUrl.host();
+  QString origin = parsedUrl.scheme() + "://" + host;
   int port = parsedUrl.port();
   // Only add port if non-default (443 for https, 80 for http)
   if (port != -1 &&

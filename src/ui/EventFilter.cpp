@@ -18,7 +18,7 @@ static QStringList desktopWhiteListedKeys = { "Media Play",
                                               "Media Next",
                                               "Media Previous",
                                               "Media Rewind",
-                                              "Media FastForward",
+                                              "Media Fast Forward",
                                               "Back"};
 
 // These just happen to be mostly the same.
@@ -28,7 +28,7 @@ static QStringList win32BlackListedKeys = { "Media Play",
                                                       "Media Next",
                                                       "Media Previous",
                                                       "Media Rewind",
-                                                      "Media FastForward"};
+                                                      "Media Fast Forward"};
 
 ///////////////////////////////////////////////////////////////////////////////////////////////////
 static QString keyEventToKeyString(QKeyEvent *kevent)

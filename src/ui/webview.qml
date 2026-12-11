@@ -104,7 +104,7 @@ Window
     {
       if (mainWindow.webDesktopMode
           && mainWindow.visibility === Window.FullScreen
-          && components.player.isVideoWindowVisible())
+          && components.player.videoWindowVisible)
         return true;
       return false;
     }

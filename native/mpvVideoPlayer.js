@@ -174,7 +174,7 @@
                     }
 
                     // Navigate to OSD view to show playback screen
-                    if (this._currentPlayOptions.fullscreen) {
+                    if (this._currentPlayOptions?.fullscreen) {
                         this.appRouter.showVideoOsd();
                         // Lower video dialog z-index so OSD can receive input
                         if (dlg) {

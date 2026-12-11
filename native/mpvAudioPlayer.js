@@ -1,5 +1,8 @@
 (function() {
 let fadeTimeout;
+// Resolves the fade step waiting on fadeTimeout. A cancelled fade must still settle,
+// or whoever awaited the first stop() would wait forever.
+let fadeSettle = null;
 function fade(instance, elem, startingVolume) {
     instance._isFadingOut = true;
 
@@ -16,7 +19,10 @@ function fade(instance, elem, startingVolume) {
 
     return new Promise(function (resolve, reject) {
         cancelFadeTimeout();
+        fadeSettle = resolve;
         fadeTimeout = setTimeout(function () {
+            fadeTimeout = null;
+            fadeSettle = null;
             fade(instance, null, newVolume).then(resolve, reject);
         }, 100);
     });
@@ -27,6 +33,11 @@ function cancelFadeTimeout() {
     if (timeout) {
         clearTimeout(timeout);
         fadeTimeout = null;
+    }
+    const settle = fadeSettle;
+    fadeSettle = null;
+    if (settle) {
+        settle();
     }
 }
 
@@ -54,10 +65,15 @@ class mpvAudioPlayer {
         self._waiting = false;
         self._volume = clampVolume(self.getSavedVolume() * 100);
         self._playRate = 1;
+        self._fadeToken = 0;
         self._hasConnection = false;
         self._bufferedRanges = [];
 
         self.play = (options) => {
+            // A fade-out from an earlier stop() must not pause or destroy the new track.
+            self._fadeToken++;
+            cancelFadeTimeout();
+            self._isFadingOut = false;
             self._started = false;
             self._timeUpdated = false;
             self._waiting = false;
@@ -126,8 +142,13 @@ class mpvAudioPlayer {
                 }
 
                 const originalVolume = self._volume;
+                // A later stop() or play() supersedes this fade; then it only settles.
+                const fadeToken = ++self._fadeToken;
 
                 return fade(self, null, self._volume).then(function () {
+                    if (fadeToken !== self._fadeToken) {
+                        return;
+                    }
                     self.pause();
                     self.setVolume(originalVolume, false);
 
@@ -340,7 +361,9 @@ class mpvAudioPlayer {
             val = clampVolume(val);
             this._volume = val;
             if (save) {
-                this.saveVolume((val || 100) / 100);
+                // Like Jellyfin Web, 0 is not saved (saveVolume ignores it), so the next
+                // track starts at the last audible volume instead of 100%.
+                this.saveVolume(val / 100);
                 this.events.trigger(this, 'volumechange');
             }
             window.api.player.setVolume(val);

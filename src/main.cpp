@@ -40,50 +40,57 @@
 
 #ifdef Q_OS_WIN
 #include <windows.h>
+#include <shellapi.h>  // CommandLineToArgvW
+#ifdef _MSC_VER
+#pragma comment(lib, "shell32.lib")
+#endif
 #endif
 
-#if defined(Q_OS_WIN) && defined(_M_X64)
+#if defined(Q_OS_WIN) && defined(_M_X64) && defined(_MSC_VER)
 #include <cstdio>
+#include <delayimp.h>
 
 /////////////////////////////////////////////////////////////////////////////////////////
-// Check AVX2 support and swap libmpv DLL if needed (before delay-load triggers)
-// Only relevant for x64 - ARM64 doesn't have AVX2
-static void setupMpvFallback()
+// libmpv-2.dll is built for x86-64-v3 (AVX2). The package also ships
+// libmpv-fallback.dll, built without AVX2. The executable delay-loads libmpv-2.dll
+// (see src/CMakeLists.txt), so nothing loads it before the first mpv call; this hook
+// then hands the delay loader the fallback library on CPUs without AVX2. Nothing is
+// renamed on disk, so it also works from a read-only Program Files install.
+static FARPROC WINAPI libmpvDelayLoadHook(unsigned notification, PDelayLoadInfo info)
 {
-  // Check if AVX2 is available (PF_AVX2_INSTRUCTIONS_AVAILABLE = 40)
+  if (notification != dliNotePreLoadLibrary || !info || !info->szDll)
+    return nullptr;
+  if (_stricmp(info->szDll, "libmpv-2.dll") != 0)
+    return nullptr;
+
+  // PF_AVX2_INSTRUCTIONS_AVAILABLE = 40
   if (IsProcessorFeaturePresent(40))
   {
     fprintf(stderr, "AVX2 supported, using primary libmpv\n");
-    return;
+    return nullptr;
   }
 
-  fprintf(stderr, "AVX2 not supported, checking for fallback libmpv\n");
-
-  // Get application directory
   wchar_t exePath[MAX_PATH];
-  GetModuleFileNameW(nullptr, exePath, MAX_PATH);
-  std::wstring appDir(exePath);
-  size_t lastSlash = appDir.find_last_of(L"\\/");
-  if (lastSlash != std::wstring::npos)
-    appDir = appDir.substr(0, lastSlash + 1);
+  const DWORD length = GetModuleFileNameW(nullptr, exePath, MAX_PATH);
+  if (length == 0 || length >= MAX_PATH)
+    return nullptr;
+  std::wstring fallbackPath(exePath, length);
+  const size_t lastSlash = fallbackPath.find_last_of(L"\\/");
+  fallbackPath = fallbackPath.substr(0, lastSlash == std::wstring::npos ? 0 : lastSlash + 1) +
+                 L"libmpv-fallback.dll";
 
-  std::wstring fallbackPath = appDir + L"libmpv-fallback.dll";
-  std::wstring primaryPath = appDir + L"libmpv-2.dll";
-
-  // Check if fallback exists
-  if (GetFileAttributesW(fallbackPath.c_str()) == INVALID_FILE_ATTRIBUTES)
+  HMODULE fallback = LoadLibraryExW(fallbackPath.c_str(), nullptr, LOAD_WITH_ALTERED_SEARCH_PATH);
+  if (fallback)
   {
-    fprintf(stderr, "No fallback libmpv available\n");
-    return;
+    fprintf(stderr, "AVX2 not supported, using fallback libmpv\n");
+    return reinterpret_cast<FARPROC>(fallback);
   }
-
-  // Delete primary and rename fallback
-  DeleteFileW(primaryPath.c_str());
-  if (MoveFileW(fallbackPath.c_str(), primaryPath.c_str()))
-    fprintf(stderr, "Switched to fallback libmpv (non-AVX2)\n");
-  else
-    fprintf(stderr, "Failed to switch to fallback libmpv\n");
+  fprintf(stderr, "AVX2 not supported and no fallback libmpv could be loaded\n");
+  return nullptr;
 }
+
+// The delay loader calls this hook before loading any delay-loaded DLL.
+extern "C" const PfnDliHook __pfnDliNotifyHook2 = libmpvDelayLoadHook;
 #endif
 
 /////////////////////////////////////////////////////////////////////////////////////////
@@ -136,11 +143,6 @@ QStringList g_qtFlags = {
 /////////////////////////////////////////////////////////////////////////////////////////
 int main(int argc, char *argv[])
 {
-#if defined(Q_OS_WIN) && defined(_M_X64)
-  // Must run before any mpv code triggers delay-load
-  setupMpvFallback();
-#endif
-
   try
   {
     QCommandLineParser parser;
@@ -203,9 +205,25 @@ int main(int argc, char *argv[])
 
     preinitQt();
 
+    // Decode the real arguments (not the extra Qt flags appended above) for the parser.
+    // fromLatin1 garbled non-ASCII values such as --config-dir or --profile paths.
     QStringList arguments;
-    for (int i = 0; i < argc; i++)
-      arguments << QString::fromLatin1(argv[i]);
+#ifdef Q_OS_WIN
+    // argv is in the ANSI code page on Windows; the wide command line has every character.
+    int wideArgc = 0;
+    LPWSTR* wideArgv = CommandLineToArgvW(GetCommandLineW(), &wideArgc);
+    if (wideArgv)
+    {
+      for (int i = 0; i < wideArgc; i++)
+        arguments << QString::fromWCharArray(wideArgv[i]);
+      LocalFree(wideArgv);
+    }
+    else
+#endif
+    {
+      for (int i = 0; i < argc; i++)
+        arguments << QString::fromLocal8Bit(argv[i]);
+    }
 
     {
       // This is kinda dumb. But in order for the QCommandLineParser
@@ -622,7 +640,9 @@ int main(int argc, char *argv[])
   }
   catch (FatalException& e)
   {
-    qFatal("Unhandled FatalException: %s", qPrintable(e.message()));
+    // qCritical, not qFatal: the log handler aborts on fatal messages, which made the
+    // error dialog below unreachable and turned startup errors into a silent crash.
+    qCritical("Unhandled FatalException: %s", qPrintable(e.message()));
     QApplication errApp(argc, argv);
 
     auto  msg = new ErrorMessage(e.message(), true);

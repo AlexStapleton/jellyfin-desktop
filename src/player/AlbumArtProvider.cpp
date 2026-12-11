@@ -85,8 +85,9 @@ void AlbumArtProvider::onArtworkDownloaded()
 
   if (reply->error() != QNetworkReply::NoError)
   {
-    if (reply->error() != QNetworkReply::OperationCanceledError)
-      qDebug() << "AlbumArtProvider: Download failed:" << reply->errorString();
+    if (reply->error() == QNetworkReply::OperationCanceledError)
+      return; // superseded by a newer request
+    qDebug() << "AlbumArtProvider: Download failed:" << reply->errorString();
     emit artworkUnavailable();
     return;
   }
@@ -266,9 +267,13 @@ void AlbumArtProvider::cleanup()
 {
   if (m_pendingReply)
   {
-    m_pendingReply->abort();
-    QMetaObject::invokeMethod(m_pendingReply, "deleteLater", Qt::QueuedConnection);
+    // abort() emits finished() synchronously; disconnect first so the superseded
+    // download doesn't report "artwork unavailable" for the item that replaced it.
+    QNetworkReply* reply = m_pendingReply;
     m_pendingReply = nullptr;
     m_pendingUrl.clear();
+    disconnect(reply, nullptr, this, nullptr);
+    reply->abort();
+    reply->deleteLater();
   }
 }

@@ -96,10 +96,13 @@ void PlayerComponent::initializeMpv()
   // MpvQt already called mpv_initialize(), so mpv is ready
   // Properties that needed to be set before init were set in MpvVideoItem constructor
 
+  // Take over mpv's wakeup callback first. MpvQt installed its own, which drains
+  // events on its worker thread; requesting log messages before replacing it let that
+  // thread and handleMpvEvents() call mpv_wait_event at the same time, which mpv forbids.
+  mpv_set_wakeup_callback(m_mpv->mpv(), wakeup_cb, this);
+
   mpv_request_log_messages(m_mpv->mpv(), "terminal-default");
   m_mpv->setProperty("msg-level", "all=v");
-
-  mpv_set_wakeup_callback(m_mpv->mpv(), wakeup_cb, this);
 
   // Disable native OSD if mpv_command_string() is used.
   m_mpv->setProperty("osd-level", "0");
@@ -685,6 +688,13 @@ void PlayerComponent::handleMpvEvent(mpv_event *event)
       }
       break;
     }
+    case MPV_EVENT_COMMAND_REPLY:
+    {
+      // Replies to asynchronous commands (adding external subtitle/audio files).
+      if (event->error < 0)
+        qWarning() << "mpv command failed:" << mpv_error_string(event->error);
+      break;
+    }
 #if MPV_CLIENT_API_VERSION >= MPV_MAKE_VERSION(1, 100)
     case MPV_EVENT_HOOK:
     {
@@ -977,6 +987,18 @@ QVariantList PlayerComponent::findStreamsForURL(const QString &url)
 }
 
 ///////////////////////////////////////////////////////////////////////////////////////////////////
+bool PlayerComponent::hasTrack(const QString& type, int id)
+{
+  for (const QVariant& track : m_mpv->getProperty("track-list").toList())
+  {
+    const QVariantMap map = track.toMap();
+    if (map["type"].toString() == type && map["id"].toInt() == id)
+      return true;
+  }
+  return false;
+}
+
+///////////////////////////////////////////////////////////////////////////////////////////////////
 void PlayerComponent::reselectStream(const QVariant &streamSelection, MediaType target)
 {
   if (!m_mpv) {
@@ -1011,6 +1033,11 @@ void PlayerComponent::reselectStream(const QVariant &streamSelection, MediaType 
     int index = streamSelection.toInt();
     if (index < 0) {
       m_mpv->setProperty(streamIdPropertyName, "no");
+    } else if (target == MediaType::Audio && !hasTrack(mpvStreamTypeName, index)) {
+      // e.g. a remuxed stream that carries fewer audio tracks than the source.
+      // Never leave playback silent: let mpv pick its default audio track.
+      qWarning() << "Audio track" << index << "not in the stream; using the default track";
+      m_mpv->setProperty(streamIdPropertyName, "auto");
     } else {
       // Jellyfin stream index is the MPV track ID (already 1-based)
       m_mpv->setProperty(streamIdPropertyName, index);
@@ -1040,7 +1067,10 @@ void PlayerComponent::reselectStream(const QVariant &streamSelection, MediaType 
   }
   else if (streamSelectionStr.isEmpty() || !streamSelection.isValid())
   {
-    m_mpv->setProperty( streamIdPropertyName, "no");
+    // The page sends null for an audio stream it can't map to the file (for example
+    // an external audio file). "no" would play the video silently, so fall back to
+    // mpv's default audio track. An empty subtitle selection still means "off".
+    m_mpv->setProperty(streamIdPropertyName, target == MediaType::Audio ? "auto" : "no");
     return;
   }
 
@@ -1049,8 +1079,17 @@ void PlayerComponent::reselectStream(const QVariant &streamSelection, MediaType 
     auto streams = findStreamsForURL(streamName);
     if (streams.isEmpty())
     {
-      QStringList args = (QStringList() << streamAddCommandName << streamName);
-      m_mpv->command( args);
+      // Asynchronous: a synchronous sub-add/audio-add doesn't return until mpv has
+      // downloaded the file, which froze the whole window (this runs on the GUI
+      // thread). Without a track id from the page, let mpv select the new track
+      // itself when it arrives ("select"); otherwise just add it ("auto") and the
+      // id is selected below.
+      // (mpv copies the arguments, so the local buffers can go out of scope.)
+      const QByteArray command = streamAddCommandName.toUtf8();
+      const QByteArray url = streamName.toUtf8();
+      const char* args[] = {command.constData(), url.constData(),
+                            streamID.isEmpty() ? "select" : "auto", nullptr};
+      mpv_command_async(m_mpv->mpv(), 0, args);
     }
   }
 
@@ -1100,6 +1139,8 @@ void PlayerComponent::setAudioStream(const QVariant &audioStream)
 void PlayerComponent::setAudioDelay(qint64 milliseconds)
 {
   m_playbackAudioDelay = milliseconds;
+  if (!m_mpv)
+    return;
 
   double displayFps = DisplayComponent::Get().currentRefreshRate();
   const char *audioDelaySetting = "audio_delay.normal";
@@ -1649,6 +1690,8 @@ void PlayerComponent::appendAudioFormat(QTextStream& info, const QString& proper
 /////////////////////////////////////////////////////////////////////////////////////////
 QString PlayerComponent::videoInformation() const
 {
+  if (!m_mpv)
+    return "";
   QString infoStr;
   QTextStream info(&infoStr);
 

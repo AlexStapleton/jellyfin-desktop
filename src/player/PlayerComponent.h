@@ -23,6 +23,9 @@ class AlbumArtProvider;
 class PlayerComponent : public ComponentBase
 {
   Q_OBJECT
+  // Bindable form of isVideoWindowVisible(): the QML Escape shortcut needs to re-check it
+  // when video starts or stops.
+  Q_PROPERTY(bool videoWindowVisible READ isVideoWindowVisible NOTIFY windowVisible)
   DEFINE_SINGLETON(PlayerComponent);
 
 public:
@@ -132,7 +135,7 @@ public:
   Q_INVOKABLE void setWebPlaylist(const QVariantList& playlist, const QString& currentItemId);
 
   // True while the video output is up (stays true while paused).
-  Q_INVOKABLE bool isVideoWindowVisible() const { qInfo() << m_windowVisible; return m_windowVisible; }
+  Q_INVOKABLE bool isVideoWindowVisible() const { return m_windowVisible; }
 
   QRect videoRectangle() { return m_videoRectangle; }
 
@@ -238,6 +241,7 @@ private Q_SLOTS:
   void userCommand(QString command);
 
 private:
+  bool hasTrack(const QString& type, int id);
   // this is the function actually implemented in the backends. the variantmap contains
   // a few known keys:
   // * subtitleStreamIndex

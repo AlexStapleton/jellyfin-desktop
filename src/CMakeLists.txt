@@ -224,13 +224,16 @@ if(LINUX_DBUS)
   target_link_libraries(jmp_core Qt6::DBus)
 endif()
 
-# Delay-load libmpv on Windows for runtime AVX2 fallback
-if(WIN32)
-  target_link_libraries(jmp_core delayimp.lib)
-  target_link_options(jmp_core PRIVATE /DELAYLOAD:libmpv-2.dll)
-endif()
-
 target_link_libraries(${MAIN_TARGET} PRIVATE jmp_core)
+
+# Delay-load libmpv on Windows so main.cpp's delay-load hook can pick the non-AVX2
+# fallback library at the first mpv call. This must be on the executable: link
+# options on the static jmp_core library are ignored, which is why releases up to
+# v2.1.0-pre2-fork.2 imported libmpv-2.dll directly and the fallback never worked.
+if(MSVC)
+  target_link_libraries(${MAIN_TARGET} PRIVATE delayimp.lib)
+  target_link_options(${MAIN_TARGET} PRIVATE /DELAYLOAD:libmpv-2.dll)
+endif()
 install(TARGETS ${MAIN_TARGET} DESTINATION ${INSTALL_BIN_DIR})
 
 set(EXE "${MAIN_NAME}.app")
