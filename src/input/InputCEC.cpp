@@ -1,4 +1,5 @@
 
+#include <QCoreApplication>
 #include <QDebug>
 #include "InputCEC.h"
 #include "settings/SettingsComponent.h"
@@ -82,6 +83,8 @@ bool InputCECWorker::init()
   m_callbacks.Clear();
 
   m_verboseLogging = SettingsComponent::Get().value(SETTINGS_SECTION_CEC, "verbose_logging").toBool();
+  // CecCommand() runs on libCEC's thread, where SettingsComponent must not be read.
+  m_useKeyUpDown = SettingsComponent::Get().value(SETTINGS_SECTION_CEC, "usekeyupdown").toBool();
 
   m_configuration.clientVersion = LIBCEC_VERSION_CURRENT;
   qstrcpy(m_configuration.strDeviceName, "Jellyfin");
@@ -112,14 +115,14 @@ bool InputCECWorker::init()
   // init video on targets that need this
   m_adapter->InitVideoStandalone();
 
+  // Keep track of attached/removed adapters. The timer is single-shot so the delay can
+  // back off while no adapter can be opened.
+  m_timer = new QTimer(this);
+  m_timer->setSingleShot(true);
+  connect(m_timer, &QTimer::timeout, this, &InputCECWorker::checkAdapter);
+
   // check for attached adapters
   checkAdapter();
-
-  // Start a timer to keep track of attached/removed adapters
-  m_timer = new QTimer(nullptr);
-  m_timer->setInterval(10 * 1000);
-  connect(m_timer, &QTimer::timeout, this, &InputCECWorker::checkAdapter);
-  m_timer->start();
 
   return true;
 }
@@ -127,69 +130,136 @@ bool InputCECWorker::init()
 //////////////////////////////////////////////////////////////////////////////////////////////////
 void InputCECWorker::closeCec()
 {
-  if (m_timer->isActive())
+  if (m_timer)
   {
     m_timer->stop();
     delete m_timer;
+    m_timer = nullptr;
   }
 
   if (m_adapter)
   {
     qDebug() << "Closing libCEC.";
-    closeAdapter();
+    m_adapterPort.clear();
     CECDestroy(m_adapter);
+    m_adapter = nullptr;
   }
+}
+
+//////////////////////////////////////////////////////////////////////////////////////////////////
+void InputCECWorker::setAdapterState(AdapterState state, const QString& port)
+{
+  // Retries can run for as long as the app does (TV off, adapter unplugged), so only log
+  // when the outcome changes, not on every attempt.
+  bool changed = (state != m_adapterState) || (port != m_adapterStatePort);
+  m_adapterState = state;
+  m_adapterStatePort = port;
+
+  // libCEC logs its own errors for a failed open; after the first failure, keep them
+  // quiet on the retries until the adapter opens or goes away.
+  m_quietLibErrors = (state == AdapterState::OpenFailed);
+
+  if (!changed)
+    return;
+
+  switch (state)
+  {
+    case AdapterState::NoAdapter:
+      qInfo() << "libCEC found no CEC adapter; will keep looking.";
+      break;
+
+    case AdapterState::OpenFailed:
+      qCritical() << "Opening CEC device" << port << "failed; will retry with back-off.";
+      break;
+
+    case AdapterState::Opened:
+      qInfo() << "CEC device" << port << "was successfully opened";
+      break;
+
+    default:
+      break;
+  }
+}
+
+//////////////////////////////////////////////////////////////////////////////////////////////////
+void InputCECWorker::scheduleCheck(int delayMs)
+{
+  if (m_timer)
+    m_timer->start(delayMs);
 }
 
 //////////////////////////////////////////////////////////////////////////////////////////////////
 bool InputCECWorker::openAdapter()
 {
-  bool ret = false;
-
-  // try to find devices
+  // try to find devices. The first scan is a full one; later ones run while retrying, so
+  // use a quick scan that doesn't open each adapter.
   cec_adapter_descriptor devices[10];
-  int devicesCount = m_adapter->DetectAdapters(devices, 10, nullptr, false);
-  if (devicesCount > 0)
-  {
-    // list devices
-    qInfo() << "libCEC found" << devicesCount << "CEC adapters.";
+  int devicesCount = m_adapter->DetectAdapters(devices, 10, nullptr, m_scannedOnce);
+  m_scannedOnce = true;
 
-    // open first adapter
-    m_adapterPort = devices[0].strComName;
-    if (m_adapter->Open(m_adapterPort.toStdString().c_str()))
-    {
-      qInfo() << "Device " << devices[0].strComName << "was successfully opened";
-      ret = true;
-    }
-    else
-    {
-      qCritical() << "Opening device" << devices[0].strComName << "failed";
-      // Clear the port so checkAdapter() tries again on its next tick (the TV may be
-      // off or the port busy at startup); otherwise CEC stayed dead until a restart.
-      m_adapterPort.clear();
-      ret = false;
-    }
+  if (devicesCount <= 0)
+  {
+    setAdapterState(AdapterState::NoAdapter, QString());
+    return false;
   }
 
-  return ret;
+  QString port = QString::fromUtf8(devices[0].strComName);
+  if (m_adapterState != AdapterState::OpenFailed || port != m_adapterStatePort)
+    qInfo() << "libCEC found" << devicesCount << "CEC adapters.";
+
+  // open first adapter
+  if (m_adapter->Open(port.toStdString().c_str(), CEC_OPEN_TIMEOUT_MS))
+  {
+    m_adapterPort = port;
+    setAdapterState(AdapterState::Opened, port);
+    return true;
+  }
+
+  // Leave the port empty so checkAdapter() tries again later (the TV may be off or the
+  // port busy at startup); otherwise CEC stayed dead until a restart.
+  m_adapterPort.clear();
+  setAdapterState(AdapterState::OpenFailed, port);
+  return false;
 }
 
 //////////////////////////////////////////////////////////////////////////////////////////////////
 void InputCECWorker::closeAdapter()
 {
+  // Called on the worker thread (CecAlert posts it here). libCEC can also raise these
+  // alerts while a retry fails to open the port; that retry is already scheduled with
+  // back-off, so only react when an adapter was actually open.
+  if (m_adapterPort.isEmpty())
+    return;
+
   m_adapterPort.clear();
+  m_retryDelayMs = CEC_RETRY_MIN_MS;
+  scheduleCheck(m_retryDelayMs);
 }
 
 ///////////////////////////////////////////////////////////////////////////////////////////////////
 void InputCECWorker::checkAdapter()
 {
-  if (m_adapterPort.isEmpty())
-  {    
-    if (m_adapter)
-      m_adapter->Close();
+  if (!m_adapter)
+    return;
 
-    openAdapter();
+  if (m_adapterPort.isEmpty())
+  {
+    m_adapter->Close();
+
+    if (openAdapter())
+    {
+      m_retryDelayMs = CEC_RETRY_MIN_MS;
+    }
+    else
+    {
+      // Back off: 10 s, 20 s, 40 s ... up to 5 minutes.
+      scheduleCheck(m_retryDelayMs);
+      m_retryDelayMs = qMin(m_retryDelayMs * 2, CEC_RETRY_MAX_MS);
+      return;
+    }
   }
+
+  scheduleCheck(CEC_RETRY_MIN_MS);
 }
 
 ///////////////////////////////////////////////////////////////////////////////////////////////////
@@ -222,7 +292,10 @@ void InputCECWorker::CecLogMessage(void* cbParam, const cec_log_message *message
   switch (message->level)
   {
     case CEC_LOG_ERROR:
-      qCritical() << "libCEC ERROR:" << message->message;
+      if (!cec->m_quietLibErrors)
+        qCritical() << "libCEC ERROR:" << message->message;
+      else if (cec->m_verboseLogging)
+        qDebug() << "libCEC ERROR (repeated):" << message->message;
       break;
 
     case CEC_LOG_WARNING:
@@ -267,10 +340,12 @@ QString InputCECWorker::getCommandParamsList(const cec_command *command)
 ///////////////////////////////////////////////////////////////////////////////////////////////////
 void InputCECWorker::CecCommand(void *cbParam, const cec_command *command)
 {
+  // Runs on libCEC's thread: only read members that are fixed after init(), and post
+  // anything else to the thread that owns it. receivedInput is delivered queued.
   QString cmdString, keyCode;
-  bool useUpDown = SettingsComponent::Get().value(SETTINGS_SECTION_CEC, "usekeyupdown").toBool();
   auto cec = static_cast<InputCECWorker*>(cbParam);
   Q_ASSERT(cec);
+  bool useUpDown = cec->m_useKeyUpDown;
 
   if (cec->m_verboseLogging)
   {
@@ -364,14 +439,18 @@ void InputCECWorker::CecCommand(void *cbParam, const cec_command *command)
 
     case CEC_OPCODE_STANDBY:
       qDebug() << "CecCommand : Got a standby Request";
-      if ((SettingsComponent::Get().value(SETTINGS_SECTION_CEC, "suspendonstandby").toBool()) && PowerComponent::Get().canSuspend())
+      // Settings and PowerComponent live on the GUI thread.
+      QMetaObject::invokeMethod(qApp, []()
       {
-        PowerComponent::Get().Suspend();
-      }
-      else if ((SettingsComponent::Get().value(SETTINGS_SECTION_CEC, "poweroffonstandby").toBool()) && PowerComponent::Get().canPowerOff())
-      {
-        PowerComponent::Get().PowerOff();
-      }
+        if ((SettingsComponent::Get().value(SETTINGS_SECTION_CEC, "suspendonstandby").toBool()) && PowerComponent::Get().canSuspend())
+        {
+          PowerComponent::Get().Suspend();
+        }
+        else if ((SettingsComponent::Get().value(SETTINGS_SECTION_CEC, "poweroffonstandby").toBool()) && PowerComponent::Get().canPowerOff())
+        {
+          PowerComponent::Get().PowerOff();
+        }
+      }, Qt::QueuedConnection);
       break;
 
     default:
@@ -417,8 +496,9 @@ void InputCECWorker::CecAlert(void *cbParam, const libcec_alert type, const libc
   {
     qDebug() << "libCEC : Reopening adapter";
     auto cec = static_cast<InputCECWorker*>(cbParam);
+    // Runs on libCEC's thread; m_adapterPort belongs to the worker thread.
     if (cec)
-      cec->closeAdapter();
+      QMetaObject::invokeMethod(cec, [cec]() { cec->closeAdapter(); }, Qt::QueuedConnection);
   }
 
   return;
