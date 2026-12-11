@@ -4,8 +4,18 @@ set(QTROOT "@QTROOT@")
 message(STATUS "Running windeployqt from: ${QTROOT}/bin/windeployqt.exe")
 message(STATUS "Target: ${CMAKE_INSTALL_PREFIX}/Jellyfin Desktop.exe")
 
+# Qt WebEngine loads this module at runtime (file, colour and authentication
+# dialogs, tooltips, menus), so scanning src/ui alone misses it and the modules
+# its QML imports, such as QtQuick.Dialogs. windeployqt scans it as a second
+# QML directory; the module itself is copied below.
+set(WEBENGINE_DELEGATES_DIR "${QTROOT}/qml/QtWebEngine/ControlsDelegates")
+set(WINDEPLOYQT_QMLDIRS --qmldir "@SOURCE_ROOT@/src/ui")
+if(IS_DIRECTORY "${WEBENGINE_DELEGATES_DIR}")
+  list(APPEND WINDEPLOYQT_QMLDIRS --qmldir "${WEBENGINE_DELEGATES_DIR}")
+endif()
+
 execute_process(
-  COMMAND "${QTROOT}/bin/windeployqt.exe" --verbose 9 --qmldir @SOURCE_ROOT@/src/ui "${CMAKE_INSTALL_PREFIX}/Jellyfin Desktop.exe"
+  COMMAND "${QTROOT}/bin/windeployqt.exe" --verbose 9 ${WINDEPLOYQT_QMLDIRS} "${CMAKE_INSTALL_PREFIX}/Jellyfin Desktop.exe"
   RESULT_VARIABLE WINDEPLOYQT_RESULT
 )
 
@@ -26,7 +36,6 @@ file(REMOVE "${CMAKE_INSTALL_PREFIX}/position/qtposition_nmea.dll")
 file(INSTALL "${QTROOT}/bin/Qt6Xml.dll" DESTINATION "${CMAKE_INSTALL_PREFIX}")
 
 # Qt WebEngine loads this module at runtime, so windeployqt's import scan misses it.
-set(WEBENGINE_DELEGATES_DIR "${QTROOT}/qml/QtWebEngine/ControlsDelegates")
 if(IS_DIRECTORY "${WEBENGINE_DELEGATES_DIR}")
   file(INSTALL "${WEBENGINE_DELEGATES_DIR}"
        DESTINATION "${CMAKE_INSTALL_PREFIX}/qml/QtWebEngine"

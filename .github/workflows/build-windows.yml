@@ -255,6 +255,8 @@ jobs:
             'libmpv-2.dll'
             'qml/QtWebEngine/ControlsDelegates/qmldir'
             'qml/QtWebEngine/ControlsDelegates/ToolTip.qml'
+            # The delegates' file, folder and colour dialogs import it.
+            'qml/QtQuick/Dialogs/qmldir'
           )
           foreach ($path in $required) {
             if ($null -eq $archive.GetEntry($path)) {
