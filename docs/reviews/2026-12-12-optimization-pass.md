@@ -95,10 +95,10 @@ New test: `test_input_plugin_js` (6 checks). Against the old `inputPlugin.js`, 5
 
 | ID | What | Status |
 | --- | --- | --- |
-| PB-1 | The AppImage ships about 120 MB (compressed) that nothing loads: LLVM and Mesa's gallium, guile, Qt build tools, udev hwdb, Qt translations. | **Owner**: the biggest gain, but it changes what the AppImage contains and should be smoke-tested on a desktop. |
-| PB-2 | The installer embeds `vc_redist.x64.exe` (about 25 MB). | **Owner**. |
-| PB-3 | The 10.2 MB DevTools resource pack ships. | **Owner**: needs a check that remote debugging still works. |
-| PB-4 | The installer's LZMA dictionary (64 MB) is too small to share data between the two libmpv builds (about 16 MB to gain). | **Owner**: only affects release builds, which CI on the branch does not build. |
+| PB-1 | The AppImage ships about 120 MB (compressed) that nothing loads: LLVM and Mesa's gallium, guile, Qt build tools, udev hwdb, Qt translations. | Fixed (`d161a68`, owner's go-ahead): `dev/appimage/trim-appdir.sh`, see [Size reductions](#size-reductions-pb-1-to-pb-4). |
+| PB-2 | The installer embeds `vc_redist.x64.exe` (about 25 MB). | Fixed (`d161a68`; owner chose the app's own DLLs): no redistributable, no prompt. |
+| PB-3 | The 10.2 MB DevTools resource pack ships. | Fixed (`d161a68`, owner chose to remove it): remote debugging checked to still work. |
+| PB-4 | The installer's LZMA dictionary (64 MB) is too small to share data between the two libmpv builds (about 16 MB to gain). | Fixed (`d161a68`): 256 MB for release compression; checked with a dispatched build. |
 | PB-5 | Two libmpv builds (baseline and x86-64-v3), 96.5 MB of the ZIP. | **Owner**: needs a CPU benchmark. |
 | PB-6 | The ZIP uses default deflate (about 9 MB to gain with 7-Zip). | **Owner** (CI change, slower packaging). |
 | PB-7 | The Windows build is RelWithDebInfo but the PDB is thrown away. | **Owner**. |
@@ -112,6 +112,29 @@ New test: `test_input_plugin_js` (6 checks). Against the old `inputPlugin.js`, 5
 
 Also fixed: `settings_description.json` had five literal tabs inside a string, which strict JSON parsers reject.
 
+## Size reductions (PB-1 to PB-4)
+
+Done after the pass at the owner's request ("do the AppImage and installer size reductions"), commit `d161a68`. The owner chose to use the app's own VC++ DLLs instead of the redistributable, and to remove the DevTools pack.
+
+| Package | v2.3.0 | Now | Change |
+| --- | --- | --- | --- |
+| Windows installer | 187.8 MB | 160.1 MB | −27.8 MB (15%) |
+| Windows ZIP | 243.2 MB | 232.9 MB | −10.3 MB (4%) |
+| Linux AppImage | 407.6 MB | 280.0 MB | −127.6 MB (31%) |
+
+Measured on CI builds of `d161a68`: the installer from a dispatched build with release compression, the AppImage from a dispatched `build-appimage` run. The installer saves less than the 50 MB estimated: the estimate assumed the xz figures for the libmpv pair, and each change was not measured on its own, so the share of each is not known.
+
+**AppImage.** `dev/appimage/trim-appdir.sh` runs in the Dockerfile after the AppDir is assembled. It removes Mesa's LLVM stack (`libLLVM`, `libgallium`, GBM backends; the GL drivers come from the host already), Qt's build tools and developer plugins (everything in `lib/qt6` except `QtWebEngineProcess`, `plugins` and `qml`; `qmlls`, `qmllint`, `qmltooling` and `designer` plugins), Qt's own `*.qm` translations (the app loads none; Chromium's `qtwebengine_locales` stay), the DevTools pack, and other programs' files (Guile, Python, `libprotoc`, Fortran, gprofng, git, texinfo, udev's hwdb). About 403 MiB unpacked. Before and after the removal it lists every `DT_NEEDED` name no file in the AppDir provides, and fails the build if the removal adds one; removing `libicuuc` on purpose makes it fail and name its users. Libraries loaded with `dlopen` are not covered by that check, which is why the list only names things whose users are gone or never run.
+
+Checked on the CI AppImage (extracted, run through `AppRun`, as the container has no FUSE): the smoke scenarios connect, sso, reset, updates and loadfail pass, and a 2 s H.264/AAC file plays to the end through the bundled libmpv (null audio and video output).
+
+**Windows installer.**
+- `vc_redist.x64.exe` is no longer bundled and the installer no longer asks to install it. When Windows has no VC++ runtime at least as new as the bundled one, the installer copies the bundled DLLs into the app folder (Microsoft's app-local deployment), as it already did for per-user installs and for "No" to the prompt. Trade-off: app-local DLLs are updated with the app, not by Windows Update.
+- When it uses the system runtime, it now deletes VC++ DLLs an earlier install left in the app folder: Windows loads DLLs from the app folder first, so old copies would hide a newer system runtime. CI plants a broken `msvcp140_2.dll` before the upgrade test and checks it is gone (system runtime) or replaced (bundled runtime). The CI runner always has the system runtime, so only the first branch runs there.
+- CI checks the Microsoft signature of each bundled DLL, instead of the redistributable's.
+- No DevTools pack (installer, ZIP, and deleted on upgrade). Remote debugging still works: on the trimmed AppImage, `--remote-debugging-port` served `/json/list` and a DevTools protocol client evaluated an expression in the page. Only the built-in front end page (`/devtools/inspector.html`) is gone; `chrome://inspect`, as `dev/README.md` describes, uses the browser's own.
+- Release compression (`lzma2/ultra64`) uses `LZMADictionarySize=262144` (256 MB) and `LZMAUseSeparateProcess=yes`; the CI log shows Inno using `islzma64.exe`. Installing needs about 256 MB of memory for decompression. Branch pushes keep `lzma2/fast`.
+
 ## Corrected while checking
 
 - **G-11** was worse than reported: the error overlay could never be seen (z order), not only badly worded.
@@ -123,8 +146,7 @@ Also fixed: `settings_description.json` had five literal tabs inside a string, w
 
 Ordered by expected value.
 
-1. **Trim the AppImage (PB-1):** about 407 → 285 MB. A separate runtime stage in the Dockerfile, then the smoke test on the AppImage and a check on a real desktop.
-2. **Smaller Windows installer (PB-2, PB-3, PB-4):** about 188 → 138 MB. Drop the embedded VC++ redistributable (download on demand, or rely on the bundled DLLs), drop the DevTools pack, and use a 256 MB LZMA dictionary for releases.
+1. ~~Trim the AppImage (PB-1)~~ and 2. ~~smaller Windows installer (PB-2, PB-3, PB-4)~~: done, see [Size reductions](#size-reductions-pb-1-to-pb-4). Still worth a check on a real Linux desktop (video playback with the host's GPU drivers) before the next release.
 3. **One libmpv build (PB-5):** about 47 MB off the ZIP if a benchmark shows the x86-64-v3 build gains nothing.
 4. **macOS CI (PB-9):** run it weekly or on demand, so master pushes stop showing a red X for missing runners.
 5. **Connect button colour (G-5):** white text on Jellyfin blue `#00a4dc` is 2.86:1, below the 4.5:1 guideline. A darker blue such as `#007aa3` (4.87:1) would pass but no longer match Jellyfin's brand colour.

@@ -25,6 +25,7 @@ The files are not code-signed. Windows SmartScreen may show **Windows protected 
 - **Client Settings works with a keyboard or remote.** Changing a setting keeps your place instead of jumping back to the top. Escape or Back closes it. Each setting's help is shown under it instead of in a mouse-only tooltip. The Updates section shows only the buttons that apply.
 - **Connection screen.** Buttons show where the keyboard focus is, error text is easier to read, the error message is translated, small windows scroll instead of cutting off, and after 10 seconds a slow connection says it is still trying.
 - **When a page cannot load**, a panel now says so, with **Reload** and **Change server**. Before, the message was hidden behind the page.
+- **Smaller downloads.** The Windows installer is about 160 MB (was 188 MB) and no longer asks to install the Visual C++ Redistributable: when Windows does not have a new enough one, the app uses its own copy, as it already did for per-user installs. The Linux AppImage is about 280 MB (was 408 MB). Both no longer include the developer tools' built-in page; remote debugging with `chrome://inspect` still works.
 - **Faster and lighter.** Opening the app while it is already running hands over to the running copy about a third faster. During playback, Windows sends far fewer messages between the page and the app. Unused code and files were removed.
 
 ## Known issues
