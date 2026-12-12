@@ -308,7 +308,7 @@ jobs:
         } finally {
           $archive.Dispose()
         }
-    - name: Check the silent upgrade run by the app's updater
+    - name: Check the silent upgrade, leftover cleanup and start-up of the packaged app
       shell: pwsh
       timeout-minutes: 10
       run: |
@@ -341,6 +341,22 @@ jobs:
         if ($location.TrimEnd('\') -ne $dir) { throw "InstallLocation is '$location', expected '$dir'." }
         Get-Process -Name 'Jellyfin Desktop' -ErrorAction SilentlyContinue | Stop-Process -Force
 
+        # Files older versions shipped and the installer now deletes
+        # ([InstallDelete] in JellyfinDesktop.iss.in): plant some, then check
+        # that the upgrade removes them and keeps what the app needs.
+        $leftovers = @(
+          'dxcompiler.dll'
+          'Qt6QuickControls2Material.dll'
+          'qml\QtQuick\Controls\Material\qmldir'
+          'translations\qt_en.qm'
+          'generic\qtuiotouchplugin.dll'
+        )
+        foreach ($rel in $leftovers) {
+          $path = Join-Path $dir $rel
+          New-Item -ItemType Directory -Force -Path (Split-Path $path) | Out-Null
+          Set-Content -Path $path -Value 'left over'
+        }
+
         $code = Invoke-Setup $setup "/SILENT /SUPPRESSMSGBOXES /NORESTART /CLOSEAPPLICATIONS /CURRENTUSER /DIR=`"$dir`" /RELAUNCH=1 /LOG=`"$log`""
         if ($code -ne 0) { Get-Content $log -Tail 40; throw "Upgrade failed with exit code $code." }
         $started = $null
@@ -350,8 +366,37 @@ jobs:
         }
         if (-not $started) { Get-Content $log -Tail 40; throw 'The upgrade did not start the app again.' }
         Write-Host "Upgrade in place and relaunch OK: $app"
-        $started | Stop-Process -Force
-        Start-Sleep -Seconds 2
+        foreach ($rel in $leftovers) {
+          if (Test-Path (Join-Path $dir $rel)) { throw "The upgrade left $rel behind." }
+        }
+        foreach ($rel in @('qml\QtQuick\Controls\qmldir', 'translations\qtwebengine_locales\en-US.pak', 'Qt6QuickControls2.dll')) {
+          if (-not (Test-Path (Join-Path $dir $rel))) { throw "The upgrade removed $rel, which the app needs." }
+        }
+        Write-Host 'Old leftover files removed, needed files kept.'
+
+        # Start-up smoke test on the packaged app: it must keep running, show
+        # its window, and exit by itself (helpers included) when the window
+        # is closed, as when the user clicks X.
+        $proc = @($started)[0]
+        Start-Sleep -Seconds 15
+        $proc.Refresh()
+        if ($proc.HasExited) { throw "The app exited by itself within 15 s (exit code $($proc.ExitCode))." }
+        for ($i = 0; $i -lt 30 -and $proc.MainWindowHandle -eq 0; $i++) { Start-Sleep -Seconds 1; $proc.Refresh() }
+        if ($proc.MainWindowHandle -eq 0) { throw 'The app showed no window within 45 s.' }
+        Write-Host "App running with window '$($proc.MainWindowTitle)'."
+        $null = $proc.CloseMainWindow()
+        if (-not $proc.WaitForExit(30000)) {
+          $proc | Stop-Process -Force
+          throw 'The app did not exit within 30 s of closing its window.'
+        }
+        Start-Sleep -Seconds 3
+        $helpers = @(Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($dir, [StringComparison]::OrdinalIgnoreCase) })
+        if ($helpers.Count) {
+          $names = ($helpers | ForEach-Object { $_.ProcessName }) -join ', '
+          $helpers | Stop-Process -Force
+          throw "Processes still running after the app closed: $names"
+        }
+        Write-Host 'Start-up smoke test OK: ran 15 s, showed a window, exited cleanly on close.'
 
         $code = Invoke-Setup (Join-Path $dir 'unins000.exe') '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART'
         if ($code -ne 0) { throw "Uninstall failed with exit code $code." }

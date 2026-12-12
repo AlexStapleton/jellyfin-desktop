@@ -91,6 +91,23 @@ Type: files; Name: "{app}\concrt140.dll"
 Type: files; Name: "{app}\vccorlib140.dll"
 Type: files; Name: "{app}\msvcp140_atomic_wait.dll"
 Type: files; Name: "{app}\msvcp140_codecvt_ids.dll"
+; Files older versions shipped that CompleteBundleWin.cmake now drops because
+; nothing loads them. Harmless if left, but they would stay in the folder
+; forever. *.qmltypes files (QML tooling only) are spread over many folders
+; and are left alone.
+Type: files; Name: "{app}\dxcompiler.dll"
+Type: files; Name: "{app}\dxil.dll"
+Type: files; Name: "{app}\Qt6Xml.dll"
+Type: files; Name: "{app}\Qt6QuickControls2Imagine*.dll"
+Type: files; Name: "{app}\Qt6QuickControls2Material*.dll"
+Type: files; Name: "{app}\Qt6QuickControls2Universal*.dll"
+Type: filesandordirs; Name: "{app}\qml\QtQuick\Controls\Imagine"
+Type: filesandordirs; Name: "{app}\qml\QtQuick\Controls\Material"
+Type: filesandordirs; Name: "{app}\qml\QtQuick\Controls\Universal"
+Type: files; Name: "{app}\translations\qt_*.qm"
+Type: filesandordirs; Name: "{app}\qmltooling"
+Type: filesandordirs; Name: "{app}\generic"
+Type: files; Name: "{app}\position\qtposition_nmea.dll"
 
 [Files]
 ; Main application files (exclude redist folder - handled separately)
