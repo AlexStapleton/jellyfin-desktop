@@ -41,7 +41,7 @@ What **Update now** / **Download and install** does (`src/system/Updater.cpp`, `
 3. A native dialog (not the web page) asks **Install and restart** or **Later**. The page can start a check or a download of the newest release, but cannot install anything or name a URL.
 4. The file is hashed again, the installer starts with `/SILENT /SUPPRESSMSGBOXES /NORESTART /CLOSEAPPLICATIONS`, `/CURRENTUSER` or `/ALLUSERS` (the mode of the existing install), `/DIR="<app folder>"`, `/RELAUNCH=1` and `/LOG="<cache>\updates\install.log"`, and the app quits. An all-users install asks for administrator rights (UAC). The installer's `[Run]` entry for `/RELAUNCH=1` starts the app again, as the original user.
 
-The checksum guards against a broken or swapped download, not against a compromised GitHub account or release: the files are not code-signed. In silent mode the installer's questions take their default: the Visual C++ runtime question answers No (the bundled DLLs are used), and a silent uninstall keeps user data.
+The checksum guards against a broken or swapped download, not against a compromised GitHub account or release: the files are not code-signed. The installer asks nothing about the Visual C++ runtime: it copies the bundled DLLs into the app folder when Windows has no runtime at least as new, and otherwise uses the system's. A silent uninstall keeps user data.
 
 Only builds that contain the updater (after 2.2.1) can update themselves; 2.2.1 and older show the pop-up and open the release page. The Windows CI build checks the silent upgrade: it installs the installer per user, runs it again with the updater's arguments, and checks that it upgrades in place and starts the app again. The check waits for the installer process alone: `Start-Process -Wait` would also wait for the relaunched app and never return.
 
@@ -54,6 +54,8 @@ The Windows build downloads two libmpv archives from SourceForge and refuses the
 3. Put the hashes in `MPV_SHA256_X86_64_V3` and `MPV_SHA256_X86_64` in both files, and update the "Recorded" note in build-windows.yml.
 
 A checksum failure in CI on an unchanged `MPV_VERSION` means the download changed; do not update the hash without finding out why.
+
+To compare the two builds of a new version, run the `bench-libmpv` workflow ([dev/bench](../../dev/bench/README.md)); it reads the version and hashes from `dev/windows/common.bat`.
 
 ## Updating Inno Setup
 
