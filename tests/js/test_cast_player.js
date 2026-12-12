@@ -5,6 +5,9 @@
 // page reload or a lost connection). The Jellyfin receiver answers Identify
 // with a 'playbackstop' message that carries the current item; read as a real
 // stop, Jellyfin Web showed no title and gave no control.
+//
+// Also covers the offer to start a video again when the TV stops it by itself
+// part-way through.
 'use strict';
 const fs = require('fs');
 const assert = require('assert');
@@ -43,7 +46,10 @@ function report(item, positionTicks, withDetails = true) {
     }
     return {
         ItemId: item.Id,
-        PlayState: { PositionTicks: positionTicks, IsPaused: false, VolumeLevel: 70, IsMuted: false },
+        PlayState: {
+            PositionTicks: positionTicks, IsPaused: false, VolumeLevel: 70, IsMuted: false,
+            MediaSourceId: 'ms1', AudioStreamIndex: 1, SubtitleStreamIndex: 3,
+        },
         NowPlayingItem: nowPlaying,
     };
 }
@@ -85,13 +91,18 @@ function makeEnv(opts = {}) {
     };
     const connections = { currentApiClient: () => apiClient, getApiClient: () => apiClient };
     const events = [];
+    // Jellyfin Web's confirm(): resolves for the confirm button, rejects for
+    // cancel. Answered by the test through env.answer().
+    const asked = [];
+    const confirm = (opts) => new Promise((resolve, reject) => asked.push({ opts, resolve, reject }));
     const player = new Player({
         events: { trigger: (o, name, args) => events.push({ name, state: args?.[0] }), on() {} },
         playbackManager: pm, appSettings: { get: () => '', maxChromecastBitrate: () => 0 },
         globalize: { translate: (k) => k }, toast: () => {}, ServerConnections: connections,
+        confirm: opts.noConfirm ? undefined : confirm,
     });
     return {
-        native, pm, player, events, itemRequests,
+        native, pm, player, events, itemRequests, asked,
         state: (...a) => native.sessionStateChanged.emit(...a),
         receive: (type, data) => native.messageReceived.emit(JSON.stringify({ type, data })),
         names: () => events.map((e) => e.name),
@@ -100,6 +111,22 @@ function makeEnv(opts = {}) {
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const identified = (e) => e.native.sent.some((m) => m.command === 'Identify');
+const Second = 10000000;
+const playNows = (e) => e.native.sent.filter((m) => m.command === 'PlayNow');
+
+// Connected to 'Loft TV' and playing Minions from the start.
+async function playing(opts) {
+    const e = makeEnv(opts);
+    await wait(20);
+    const paired = e.player.tryPair({ id: 'desktopcast:A' });
+    await wait(20);
+    e.state('connecting', 'A', 'Loft TV', '');
+    e.state('connected', 'A', 'Loft TV', '');
+    await paired;
+    e.pm.active = e.player;
+    e.receive('playbackstart', report(Minions, 0));
+    return e;
+}
 
 const checks = {
     // The app restarts while the TV plays: resume, Identify, and the answer
@@ -201,6 +228,83 @@ const checks = {
         assert.strictEqual(nowPlaying.ImageTags?.Primary, 'p1');
         assert.strictEqual(e.player.audioTracks().length, 1);
         assert.deepStrictEqual(e.itemRequests, ['item1'], 'fetched once');
+    },
+
+    // The TV stops by itself at 6:19: offer to start again from 6:09 with
+    // the same version and tracks.
+    async resumeAfterReceiverStop() {
+        const e = await playing();
+        e.receive('playbackstop', report(Minions, 379 * Second));
+        assert.strictEqual(e.events.at(-1).name, 'playbackstop', 'still reported as a stop');
+        assert.strictEqual(e.asked.length, 1, 'asked once');
+        const text = e.asked[0].opts.text;
+        assert(text.includes('Minions') && text.includes('Loft TV') && text.includes('6:19') && text.includes('6:09'), text);
+        assert.strictEqual(e.asked[0].opts.confirmText, 'Resume');
+        e.asked[0].resolve();
+        await wait(10);
+        const sent = playNows(e);
+        assert.strictEqual(sent.length, 1, 'PlayNow sent');
+        const o = sent[0].options;
+        assert.strictEqual(o.startPositionTicks, 369 * Second);
+        assert.deepStrictEqual(o.items.map((i) => i.Id), ['item1']);
+        assert.strictEqual(o.mediaSourceId, 'ms1');
+        assert.strictEqual(o.audioStreamIndex, 1);
+        assert.strictEqual(o.subtitleStreamIndex, 3);
+    },
+
+    // Close: nothing is sent.
+    async resumeDeclined() {
+        const e = await playing();
+        e.receive('playbackstop', report(Minions, 379 * Second));
+        e.asked[0].reject();
+        await wait(10);
+        assert.strictEqual(playNows(e).length, 0);
+    },
+
+    // Desktop's own Stop (the stop button, theme music, switching player) is
+    // not offered back.
+    async noOfferAfterDesktopStop() {
+        const e = await playing();
+        e.player.stop();
+        e.receive('playbackstop', report(Minions, 379 * Second));
+        assert.strictEqual(e.asked.length, 0);
+    },
+
+    // Not at the start (a failed conversion: a retry fails the same way) and
+    // not near the end (it finished).
+    async noOfferNearStartOrEnd() {
+        const e = await playing();
+        e.receive('playbackstop', report(Minions, 20 * Second));
+        e.receive('playbackstart', report(Minions, 0));
+        e.receive('playbackstop', report(Minions, Minions.RunTimeTicks - 60 * Second));
+        assert.strictEqual(e.asked.length, 0);
+    },
+
+    // The TV moved on to something else while the question was open.
+    async noResumeWhenSomethingElsePlays() {
+        const e = await playing();
+        e.receive('playbackstop', report(Minions, 379 * Second));
+        e.receive('playbackstart', report(Minions, 0));
+        e.asked[0].resolve();
+        await wait(10);
+        assert.strictEqual(playNows(e).length, 0);
+    },
+
+    // The session ended while the question was open.
+    async noResumeAfterSessionEnds() {
+        const e = await playing();
+        e.receive('playbackstop', report(Minions, 379 * Second));
+        e.state('idle', 'A', 'Loft TV', '');
+        e.asked[0].resolve();
+        await wait(10);
+        assert.strictEqual(playNows(e).length, 0);
+    },
+
+    // An older Jellyfin Web without confirm(): no question, no error.
+    async noConfirmAvailable() {
+        const e = await playing({ noConfirm: true });
+        e.receive('playbackstop', report(Minions, 379 * Second));
+        assert.strictEqual(e.events.at(-1).name, 'playbackstop');
     },
 };
 

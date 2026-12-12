@@ -5,6 +5,9 @@ option(UPGRADE_DEBUG "" OFF)
 
 # Read version from VERSION file
 file(READ "${CMAKE_SOURCE_DIR}/VERSION" VERSION_STRING)
+# Configure again when VERSION changes, so an existing build directory does not
+# keep reporting the old version.
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/VERSION")
 string(STRIP "${VERSION_STRING}" VERSION_STRING)
 
 # Optional suffix for builds that must be told apart from upstream ones with the

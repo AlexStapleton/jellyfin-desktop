@@ -24,6 +24,13 @@ const DiscoveryWarmMs = 3000;
 const PairTimeoutMs = 45000;
 // How long after Identify a 'playbackstop' is read as the receiver's answer.
 const DeviceStateWaitMs = 10000;
+// When the TV stops a video by itself part-way through, Desktop offers to
+// start it again a little before that point (the server then converts from
+// there). Not near the start, where a failed conversion stops it at once and
+// a retry fails the same way, and not near the end, where it simply finished.
+const ResumeMinTicks = 60 * 10000000;
+const ResumeEndMarginTicks = 3 * 60 * 10000000;
+const ResumeRewindTicks = 10 * 10000000;
 // Where the running session is remembered, so Desktop can rejoin it after a
 // restart (Chrome's sender does this with its auto-join policy).
 const SavedSessionKey = 'desktopCast.session';
@@ -65,6 +72,15 @@ function normalizeImages(state) {
     }
 }
 
+// 1:02:03 or 6:19.
+function formatTicks(ticks) {
+    const total = Math.floor(ticks / 10000000);
+    const h = Math.floor(total / 3600);
+    const m = Math.floor(total / 60) % 60;
+    const sec = String(total % 60).padStart(2, '0');
+    return h ? `${h}:${String(m).padStart(2, '0')}:${sec}` : `${m}:${sec}`;
+}
+
 function isLocalhost(serverAddress) {
     try {
         const hostname = new URL(serverAddress).hostname;
@@ -75,7 +91,7 @@ function isLocalhost(serverAddress) {
 }
 
 class desktopCastPlayer {
-    constructor({ events, playbackManager, appSettings, globalize, toast, ServerConnections }) {
+    constructor({ events, playbackManager, appSettings, globalize, toast, confirm, ServerConnections }) {
         this.name = PlayerName;
         this.type = 'mediaplayer';
         this.id = PlayerId;
@@ -88,6 +104,7 @@ class desktopCastPlayer {
         this._appSettings = appSettings;
         this._globalize = globalize;
         this._toastFn = toast;
+        this._confirm = confirm;
         this._connections = ServerConnections;
 
         this._devices = [];
@@ -544,6 +561,9 @@ class desktopCastPlayer {
                     break;
                 }
                 const state = this.getPlayerStateInternal(data);
+                // Desktop clears this when it sends Stop itself: a stop with it
+                // still set came from the TV (or another sender).
+                const stoppedByReceiver = this._playNextAfterEnded;
                 if (!this._playNextAfterEnded) {
                     state.nextItem = null;
                     state.NextMediaType = null;
@@ -557,6 +577,7 @@ class desktopCastPlayer {
                         IsMuted: playState.IsMuted || false
                     }
                 };
+                if (stoppedByReceiver) this._offerResume(state);
                 break;
             }
             case 'playbackprogress':
@@ -650,6 +671,52 @@ class desktopCastPlayer {
             nowPlaying.BackdropItemId = item.Id;
             nowPlaying.BackdropImageTag = item.BackdropImageTags[0];
         }
+    }
+
+    // The TV ended a video part-way through without saying why (the Jellyfin
+    // receiver reports decode and network errors as an ordinary stop). Ask
+    // whether to start it again from shortly before that point.
+    _offerResume(state) {
+        const item = state?.NowPlayingItem;
+        const playState = state?.PlayState || {};
+        const position = playState.PositionTicks || 0;
+        const runTime = item?.RunTimeTicks || 0;
+        if (typeof this._confirm !== 'function' || !item?.Id || item.MediaType === 'Audio' || !runTime) return;
+        if (position < ResumeMinTicks || runTime - position < ResumeEndMarginTicks) return;
+
+        const generation = this._sessionGeneration;
+        const startTicks = Math.max(0, position - ResumeRewindTicks);
+        const serverId = item.ServerId || this._connections.currentApiClient()?.serverId();
+        const title = item.Name || 'The video';
+        const tv = this._deviceName || 'the TV';
+        let asked;
+        try {
+            asked = Promise.resolve(this._confirm({
+                title: 'Playback stopped',
+                text: `${title} stopped on ${tv} at ${formatTicks(position)}. ` +
+                    `Start it again from ${formatTicks(startTicks)}?`,
+                confirmText: 'Resume',
+                cancelText: 'Close'
+            }));
+        } catch {
+            return;
+        }
+        asked.then(() => {
+            // Only if nothing else started meanwhile and it is still the same
+            // session (the TV may have moved on to the next item).
+            if (this._sessionGeneration !== generation || this._state !== 'connected' ||
+                this.lastPlayerData?.NowPlayingItem) {
+                return;
+            }
+            return this._report('Resume', this.play({
+                ids: [item.Id],
+                serverId,
+                startPositionTicks: startTicks,
+                mediaSourceId: playState.MediaSourceId,
+                audioStreamIndex: playState.AudioStreamIndex,
+                subtitleStreamIndex: playState.SubtitleStreamIndex
+            }));
+        }, () => {});
     }
 
     _toast(text) {

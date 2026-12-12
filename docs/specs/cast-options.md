@@ -253,6 +253,33 @@ own Chromecast player, `plugins/chromecastPlayer/plugin.js`):
   do it, but needs a receiver or server change. Or remux the file, which
   rewrites its audio timestamps.
 
+**Desktop offers to resume (2026-12-12).** The owner chose an app-side
+workaround while the server side is checked. When the TV ends a video by
+itself, Desktop asks **Playback stopped: <title> stopped on <TV> at 6:19.
+Start it again from 6:09?** with **Resume** and **Close**
+(`_offerResume` in `native/desktopCastPlayer.js`). **Resume** sends `PlayNow`
+for the same item from 10 s earlier, with the same media source, audio and
+subtitle track. The server then starts a new conversion from there, which is
+what made run 3 above play on. Decisions:
+
+- **Only stops Desktop did not ask for.** The receiver reports every ending
+  the same way, so the stop is told apart on the sender: Desktop's own `Stop`
+  (stop button, theme music, switching player, Disconnect) clears
+  `_playNextAfterEnded` first and is never offered back. A stop from the TV
+  remote or another sender cannot be told apart from a fault, so it is asked,
+  not resumed automatically.
+- **Not in the first minute**: a conversion that fails at once (1917 below)
+  would fail the same way again. **Not in the last 3 minutes**: the video
+  finished.
+- **Videos only**, not music.
+- **Nothing is sent** if the session ended or something else started playing
+  (for example the next episode) while the question was open.
+- Uses Jellyfin Web's own `confirm()` dialog; without it (an older Web
+  client) nothing is asked.
+- Tests: 7 checks in `tests/js/test_cast_player.js` (offer and resume,
+  declined, own Stop, near start and end, something else started, session
+  ended, no `confirm`).
+
 ## Which files fail to cast, and why (2026-12-11)
 
 How a file reaches the TV depends on what the TV's Jellyfin app says it can
