@@ -99,7 +99,7 @@ New test: `test_input_plugin_js` (6 checks). Against the old `inputPlugin.js`, 5
 | PB-2 | The installer embeds `vc_redist.x64.exe` (about 25 MB). | Fixed (`d161a68`; owner chose the app's own DLLs): no redistributable, no prompt. |
 | PB-3 | The 10.2 MB DevTools resource pack ships. | Fixed (`d161a68`, owner chose to remove it): remote debugging checked to still work. |
 | PB-4 | The installer's LZMA dictionary (64 MB) is too small to share data between the two libmpv builds (about 16 MB to gain). | Fixed (`d161a68`): 256 MB for release compression; checked with a dispatched build. |
-| PB-5 | Two libmpv builds (baseline and x86-64-v3), 96.5 MB of the ZIP. | **Owner**: needs a CPU benchmark. |
+| PB-5 | Two libmpv builds (baseline and x86-64-v3), 96.5 MB of the ZIP. | Benchmarked ([dev/bench](../../dev/bench/README.md#results-2026-12-12)): the x86-64-v3 build is at most about 2–3% faster in software decoding, often within noise. **Owner chose to keep both.** |
 | PB-6 | The ZIP uses default deflate (about 9 MB to gain with 7-Zip). | **Owner** (CI change, slower packaging). |
 | PB-7 | The Windows build is RelWithDebInfo but the PDB is thrown away. | **Owner**. |
 | PB-8 | The same commit is built 2–3 times (branch, master, release). | **Owner** (CI design). |
@@ -147,7 +147,7 @@ Checked on the CI AppImage (extracted, run through `AppRun`, as the container ha
 Ordered by expected value.
 
 1. ~~Trim the AppImage (PB-1)~~ and 2. ~~smaller Windows installer (PB-2, PB-3, PB-4)~~: done, see [Size reductions](#size-reductions-pb-1-to-pb-4). Still worth a check on a real Linux desktop (video playback with the host's GPU drivers) before the next release.
-3. **One libmpv build (PB-5):** about 47 MB off the ZIP if a benchmark shows the x86-64-v3 build gains nothing.
+3. ~~One libmpv build (PB-5)~~: benchmarked; the x86-64-v3 build gains at most about 2–3% in software decoding. The owner chose to keep both builds. Results in [dev/bench](../../dev/bench/README.md#results-2026-12-12).
 4. **macOS CI (PB-9):** run it weekly or on demand, so master pushes stop showing a red X for missing runners.
 5. **Connect button colour (G-5):** white text on Jellyfin blue `#00a4dc` is 2.86:1, below the 4.5:1 guideline. A darker blue such as `#007aa3` (4.87:1) would pass but no longer match Jellyfin's brand colour.
 6. **Long help texts (G-10):** now that help is always visible, a few texts (AV Sync Mode, Subtitle overrides) are long paragraphs. They could be shortened.
