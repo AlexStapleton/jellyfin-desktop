@@ -199,9 +199,10 @@ class mpvAudioPlayer {
 
                 const volume = clampVolume(self.getSavedVolume() * 100);
                 self.setVolume(volume, volume != self._volume);
-            }
 
-            self.setPlaybackRate(self.getPlaybackRate());
+                // mpv keeps the speed across pause and resume, so set it once.
+                self.setPlaybackRate(self.getPlaybackRate());
+            }
 
             self._waiting = false;
 
@@ -313,11 +314,8 @@ class mpvAudioPlayer {
 
     setPlaybackRate(value) {
         this._playRate = value;
+        // The app answers with playbackRateChanged; the input plugin reports it from there.
         window.api.player.setPlaybackRate(value * 1000);
-
-        if (window.api && window.api.player) {
-            window.api.player.notifyRateChange(value);
-        }
     }
 
     getPlaybackRate() {

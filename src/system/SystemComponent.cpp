@@ -712,6 +712,12 @@ QString SystemComponent::getNativeShellScript()
     }
   }
   clientData.insert("mode", QJsonValue::fromVariant(defaultMode));
+#ifdef LINUX_DBUS
+  // MPRIS listens to the page's player notifications; other systems use mpv's own events.
+  clientData.insert("systemMediaControls", true);
+#else
+  clientData.insert("systemMediaControls", false);
+#endif
 
   QVariantList settingsDescriptionsList = SettingsComponent::Get().settingDescriptions();
   QVariantMap settingsDescriptions = QVariantMap();

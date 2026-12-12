@@ -215,14 +215,6 @@
                 }
             };
 
-            this.onCanceledLog = () => console.log('[MPV Signal] canceled');
-            this.onStoppedLog = () => console.log('[MPV Signal] stopped');
-            this.onStateChangedLog = (newState, oldState) => console.log(`[MPV Signal] stateChanged: ${oldState} -> ${newState}`);
-            this.onVideoPlaybackActiveLog = (active) => console.log(`[MPV Signal] videoPlaybackActive: ${active}`);
-            this.onWindowVisibleLog = (visible) => console.log(`[MPV Signal] windowVisible: ${visible}`);
-            this.onVideoRectangleChangedLog = () => console.log('[MPV Signal] onVideoRecangleChanged');
-            this.onMetaDataLog = (meta) => console.log(`[MPV Signal] onMetaData: ${JSON.stringify(meta)}`);
-
             /**
              * @private
              * @param e {Event} The event received from the `<video>` element
@@ -419,9 +411,12 @@
         }
 
         resetSubtitleOffset() {
-            this._currentTrackOffset = 0;
             this._showTrackOffset = false;
-            window.api.player.setSubtitleDelay(0);
+            // Jellyfin Web resets on every subtitle change; send only a real change.
+            if (this._currentTrackOffset !== 0) {
+                this._currentTrackOffset = 0;
+                window.api.player.setSubtitleDelay(0);
+            }
         }
 
         enableShowingSubtitleOffset() {
@@ -537,13 +532,6 @@
             player.error.disconnect(this.onError);
             player.paused.disconnect(this.onPause);
             player.buffering.disconnect(this.onWaiting);
-            player.canceled.disconnect(this.onCanceledLog);
-            player.stopped.disconnect(this.onStoppedLog);
-            player.stateChanged.disconnect(this.onStateChangedLog);
-            player.videoPlaybackActive.disconnect(this.onVideoPlaybackActiveLog);
-            player.windowVisible.disconnect(this.onWindowVisibleLog);
-            player.onVideoRecangleChanged.disconnect(this.onVideoRectangleChangedLog);
-            player.onMetaData.disconnect(this.onMetaDataLog);
             player.bufferedRangesUpdated.disconnect(this.onBufferedRangesUpdated);
         }
 
@@ -595,14 +583,9 @@
                     player.buffering.connect(this.onWaiting);
                     player.bufferedRangesUpdated.connect(this.onBufferedRangesUpdated);
 
-                    // Log all other signals
-                    player.canceled.connect(this.onCanceledLog);
-                    player.stopped.connect(this.onStoppedLog);
-                    player.stateChanged.connect(this.onStateChangedLog);
-                    player.videoPlaybackActive.connect(this.onVideoPlaybackActiveLog);
-                    player.windowVisible.connect(this.onWindowVisibleLog);
-                    player.onVideoRecangleChanged.connect(this.onVideoRectangleChangedLog);
-                    player.onMetaData.connect(this.onMetaDataLog);
+                    // The app logs its own player events (canceled, stopped, state
+                    // changes); listening here only to log them sent each one,
+                    // including the whole item, over the web channel.
                 }
 
                 if (options.fullscreen) {
@@ -752,11 +735,8 @@
     setPlaybackRate(value) {
         let playSpeed = +value; //this comes as a string from player force int for now
         this._playRate = playSpeed;
+        // The app answers with playbackRateChanged; the input plugin reports it from there.
         window.api.player.setPlaybackRate(playSpeed * 1000);
-
-        if (window.api && window.api.player) {
-            window.api.player.notifyRateChange(playSpeed);
-        }
     }
 
     getPlaybackRate() {

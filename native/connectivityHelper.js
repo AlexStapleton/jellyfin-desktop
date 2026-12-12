@@ -7,32 +7,36 @@ window.jmpCheckServerConnectivity = (() => {
             activeController.abort();
         }
 
-        // Wait for API
-        let attempts = 0;
-        while (!window.api && attempts < 50) {
-            await new Promise(resolve => setTimeout(resolve, 100));
-            attempts++;
-        }
-        if (!window.api) {
-            throw new Error('WebChannel not available');
-        }
-
-        // Create abort controller for this check
+        // Create the controller first, so a cancel while the web channel is
+        // still coming up also ends this check.
         const controller = new AbortController();
         activeController = controller;
+        const aborted = new Promise((resolve, reject) => {
+            controller.signal.addEventListener('abort', () => reject(new Error('Connection cancelled')));
+        });
+        aborted.catch(() => {});
+
+        let timer = null;
+        const api = await Promise.race([
+            window.apiPromise || new Promise(() => {}),
+            aborted,
+            new Promise((resolve, reject) => {
+                timer = setTimeout(() => reject(new Error('WebChannel not available')), 5000);
+            })
+        ]).finally(() => clearTimeout(timer));
 
         return new Promise((resolve, reject) => {
             // Handle abort
             controller.signal.addEventListener('abort', () => {
                 if (handler) {
-                    window.api.system.serverConnectivityResult.disconnect(handler);
+                    api.system.serverConnectivityResult.disconnect(handler);
                 }
                 reject(new Error('Connection cancelled'));
             });
 
             let handler = (resultUrl, success, result) => {
                 if (resultUrl === url && !controller.signal.aborted) {
-                    window.api.system.serverConnectivityResult.disconnect(handler);
+                    api.system.serverConnectivityResult.disconnect(handler);
                     handler = null;
                     if (activeController === controller) {
                         activeController = null;
@@ -45,8 +49,8 @@ window.jmpCheckServerConnectivity = (() => {
                 }
             };
 
-            window.api.system.serverConnectivityResult.connect(handler);
-            window.api.system.checkServerConnectivity(url);
+            api.system.serverConnectivityResult.connect(handler);
+            api.system.checkServerConnectivity(url);
         });
     };
 

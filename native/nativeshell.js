@@ -9,7 +9,6 @@ const features = [
     "exitmenu",
     "remotecontrol",
     "fullscreenchange",
-    "filedownload",
     "remotevideo",
     "displaymode",
     "screensaver",
@@ -233,11 +232,6 @@ async function createApi() {
     return channel.objects;
 }
 
-const sectionsFromStorage = window.sessionStorage.getItem('sections');
-if (sectionsFromStorage) {
-    jmpInfo.sections = JSON.parse(sectionsFromStorage);
-}
-
 let rawSettings = {};
 Object.assign(rawSettings, jmpInfo.settings);
 const settingsFromStorage = window.sessionStorage.getItem('settings');
@@ -303,7 +297,7 @@ window.initCompleted = new Promise(async (resolve) => {
     for (const settingGroup of Object.keys(rawSettings)) {
         jmpInfo.settings[settingGroup] = {};
         for (const setting of Object.keys(rawSettings[settingGroup])) {
-            setSetting(settingGroup, setting, jmpInfo.settings[settingGroup][setting]);
+            setSetting(settingGroup, setting);
         }
     }
     window.api.settings.sectionValueUpdate.connect(
@@ -337,13 +331,14 @@ window.initCompleted = new Promise(async (resolve) => {
         }
     );
 
-    // Sync cursor visibility with jellyfin-web's mouse idle state
-    const observer = new MutationObserver((mutations) => {
-        for (const mutation of mutations) {
-            if (mutation.attributeName === 'class') {
-                const isIdle = document.body.classList.contains('mouseIdle');
-                window.api.window.setCursorVisibility(!isIdle);
-            }
+    // Sync cursor visibility with jellyfin-web's mouse idle state. The body's
+    // classes change for many reasons; tell the app only when idle changes.
+    let cursorIdle = null; // unknown: the first change always syncs
+    const observer = new MutationObserver(() => {
+        const isIdle = document.body.classList.contains('mouseIdle');
+        if (isIdle !== cursorIdle) {
+            cursorIdle = isIdle;
+            window.api.window.setCursorVisibility(!isIdle);
         }
     });
     observer.observe(document.body, { attributes: true, attributeFilter: ['class'] });
@@ -834,13 +829,9 @@ window.jmpInfo.settingsUpdate.push(function(section) {
         if (currentFullscreenState !== lastFullscreenState) {
             lastFullscreenState = currentFullscreenState;
 
+            // The input plugin tells the current player (fullscreenchange).
             if (window.api && window.api.player) {
                 window.api.player.notifyFullscreenChange(currentFullscreenState);
-                console.log('Player fullscreen notified');
-            }
-
-            if (window.Events && window.playbackManager && window.playbackManager._currentPlayer) {
-                window.Events.trigger(window.playbackManager._currentPlayer, 'fullscreenchange');
             }
         }
     }

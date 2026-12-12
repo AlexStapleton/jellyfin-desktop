@@ -19,7 +19,7 @@ class inputPlugin {
         this.type = 'input';
         this.id = 'inputPlugin';
 
-        this.durationCheckInterval = null;
+        this.playbackManager = playbackManager;
         this.attachedPlayer = null;
         this.playerHandlers = [];
         this.managerHandlers = [];
@@ -27,6 +27,28 @@ class inputPlugin {
 
         (async () => {
             const api = await window.apiPromise;
+
+            // Only MPRIS (Linux) listens to most player notifications. Elsewhere,
+            // send just the playback state and stop (power management uses them)
+            // and skip the rest, which would cross the web channel for nothing.
+            const notify = window.jmpInfo.systemMediaControls ? api.player : new Proxy({}, {
+                get: (target, name) => (name === 'notifyPlaybackState' || name === 'notifyPlaybackStop')
+                    ? api.player[name].bind(api.player)
+                    : () => {}
+            });
+
+            // The item fields MPRIS reads; the rest of a Jellyfin item is not sent.
+            const MetadataFields = ['Id', 'Name', 'Type', 'MediaType', 'Album', 'AlbumArtist', 'Artists',
+                                    'IndexNumber', 'ProductionYear', 'RunTimeTicks', 'SeasonName', 'SeriesName'];
+            const pickMetadata = (item) => {
+                const picked = {};
+                for (const key of MetadataFields) {
+                    if (item[key] !== undefined && item[key] !== null) {
+                        picked[key] = item[key];
+                    }
+                }
+                return picked;
+            };
 
             api.input.hostInput.connect((actions) => {
                 actions.forEach(action => {
@@ -79,7 +101,7 @@ class inputPlugin {
                     const isMusic = state?.NowPlayingItem?.MediaType === 'Audio';
                     const canPrevious = isMusic ? true : currentIndex > 0;
 
-                    api.player.notifyQueueChange(canNext, canPrevious);
+                    notify.notifyQueueChange(canNext, canPrevious);
                 } catch (e) {
                     console.error('PlayerMedia: Error in updateQueueState:', e);
                 }
@@ -134,10 +156,6 @@ class inputPlugin {
                         }
                     });
 
-                    // WORKAROUND: MPRIS spec has no "Buffering" playback state
-                    // During seek buffering, we set Rate to 0.0 to stop MPRIS clients from
-                    // auto-incrementing position. Once buffering completes, we restore Rate to 1.0.
-
                     window.api.input.positionSeek.connect(function(positionMs) {
                         const currentPlayer = playbackManager._currentPlayer;
                         if (currentPlayer) {
@@ -148,10 +166,8 @@ class inputPlugin {
                             }
                         }
 
-                        api.player.notifyPosition(Math.floor(positionMs));
+                        notify.notifyPosition(Math.floor(positionMs));
                         lastReportedPosition = positionMs;
-
-                        api.player.notifyRateChange(0.0);
                     });
                 }
 
@@ -167,7 +183,7 @@ class inputPlugin {
                     updateQueueState();
 
                     const isNavigating = !!(playbackStopInfo && playbackStopInfo.nextMediaType);
-                    api.player.notifyPlaybackStop(isNavigating);
+                    notify.notifyPlaybackStop(isNavigating);
                 });
 
                 globalListenersAttached = true;
@@ -180,17 +196,17 @@ class inputPlugin {
                 const item = state?.NowPlayingItem;
                 if (item?.Id) {
                     try {
-                        api.player.notifyMetadata(item);
+                        notify.notifyMetadata(pickMetadata(item));
 
                         const initialPos = playbackManager.currentTime();
                         if (initialPos !== undefined && initialPos !== null) {
-                            api.player.notifyPosition(Math.floor(initialPos));
+                            notify.notifyPosition(Math.floor(initialPos));
                             lastReportedPosition = initialPos;
                         }
 
                         if (typeof player.getVolume === 'function') {
                             const volume = player.getVolume();
-                            api.player.notifyVolumeChange(volume / 100.0);
+                            notify.notifyVolumeChange(volume / 100.0);
                         }
                     } catch (err) {
                         console.error('PlayerMedia: failed to update media metadata', err);
@@ -203,7 +219,7 @@ class inputPlugin {
                     if (duration && duration !== lastDuration) {
                         lastDuration = duration;
                         const durationMs = Math.floor(duration / 10000);
-                        api.player.notifyDurationChange(durationMs);
+                        notify.notifyDurationChange(durationMs);
                     }
                 };
 
@@ -221,16 +237,16 @@ class inputPlugin {
                     on('shufflequeuemodechange', () => {
                         const mode = playbackManager.getQueueShuffleMode();
                         const enabled = (mode === 'Shuffle');
-                        api.player.notifyShuffleChange(enabled);
+                        notify.notifyShuffleChange(enabled);
                     });
 
                     on('repeatmodechange', () => {
                         const mode = playbackManager.getRepeatMode();
-                        api.player.notifyRepeatChange(mode);
+                        notify.notifyRepeatChange(mode);
                     });
 
                     on('playing', () => {
-                        api.player.notifyPlaybackState('Playing');
+                        notify.notifyPlaybackState('Playing');
 
                         updateQueueState();
 
@@ -238,30 +254,21 @@ class inputPlugin {
                         // resuming must not reset it to normal speed.
                         const rate = typeof player.getPlaybackRate === 'function'
                             ? Number(player.getPlaybackRate()) : NaN;
-                        api.player.notifyRateChange(rate > 0 ? rate : 1.0);
+                        notify.notifyRateChange(rate > 0 ? rate : 1.0);
 
-                        if (this.durationCheckInterval) {
-                            clearInterval(this.durationCheckInterval);
-                        }
+                        // The length can arrive after playback starts; timeupdate checks again.
                         checkDuration();
-                        this.durationCheckInterval = setInterval(checkDuration, 1000);
 
                         // Later positions (and seeks, also while paused) come from the
                         // player's timeupdate events below.
                         const initialPos = playbackManager.currentTime();
                         if (initialPos !== undefined && initialPos !== null) {
-                            api.player.notifyPosition(Math.floor(initialPos));
+                            notify.notifyPosition(Math.floor(initialPos));
                         }
                     });
 
                     on('pause', () => {
-                        api.player.notifyPlaybackState('Paused');
-                        api.player.notifyRateChange(0.0);
-
-                        if (this.durationCheckInterval) {
-                            clearInterval(this.durationCheckInterval);
-                            this.durationCheckInterval = null;
-                        }
+                        notify.notifyPlaybackState('Paused');
 
                         const currentPos = playbackManager.currentTime();
                         if (currentPos !== undefined && currentPos !== null) {
@@ -270,11 +277,6 @@ class inputPlugin {
                     });
 
                     on('playbackstop', () => {
-                        if (this.durationCheckInterval) {
-                            clearInterval(this.durationCheckInterval);
-                            this.durationCheckInterval = null;
-                        }
-
                         lastDuration = 0;
                         lastReportedPosition = 0;
                     });
@@ -282,27 +284,27 @@ class inputPlugin {
                     on('volumechange', () => {
                         if (player && typeof player.getVolume === 'function') {
                             const volume = player.getVolume();
-                            api.player.notifyVolumeChange(volume / 100.0);
+                            notify.notifyVolumeChange(volume / 100.0);
                         }
                     });
 
                     on('ratechange', () => {
                         if (player && typeof player.getPlaybackRate === 'function') {
                             const rate = player.getPlaybackRate();
-                            api.player.notifyRateChange(rate);
+                            notify.notifyRateChange(rate);
                         }
                     });
 
                     on('timeupdate', () => {
+                        checkDuration();
                         const positionMs = playbackManager.currentTime();
                         if (positionMs !== undefined && positionMs !== null) {
                             const positionDiff = Math.abs(positionMs - lastReportedPosition);
                             if (lastReportedPosition > 0 && positionDiff > 2000) {
-                                // Player-initiated seek - set rate to 0 during buffering
-                                api.player.notifyRateChange(0.0);
-                                api.player.notifySeek(Math.floor(positionMs));
+                                // A jump: a seek in the player.
+                                notify.notifySeek(Math.floor(positionMs));
                             } else if (positionDiff > 100) {
-                                api.player.notifyPosition(Math.floor(positionMs));
+                                notify.notifyPosition(Math.floor(positionMs));
                             }
                             lastReportedPosition = positionMs;
                         }
@@ -326,19 +328,15 @@ class inputPlugin {
     }
 
     destroy() {
-        if (this.durationCheckInterval) {
-            clearInterval(this.durationCheckInterval);
-            this.durationCheckInterval = null;
-        }
-
         this.detachPlayer();
 
-        if (window.playbackManager) {
+        const playbackManager = this.playbackManager;
+        if (playbackManager) {
             for (const [name, handler] of this.managerHandlers) {
-                window.Events.off(window.playbackManager, name, handler);
+                window.Events.off(playbackManager, name, handler);
             }
             if (this.onPlaybackStart) {
-                window.Events.off(window.playbackManager, 'playbackstart', this.onPlaybackStart);
+                window.Events.off(playbackManager, 'playbackstart', this.onPlaybackStart);
                 this.onPlaybackStart = null;
             }
         }
