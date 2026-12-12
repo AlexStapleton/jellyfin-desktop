@@ -373,6 +373,13 @@ P0 at 28 W with persistence mode off; starting `nvidia-persistenced` (a static
 unit on Ubuntu: `systemctl start`, not `enable`) let it drop to P8. Still to
 check: the `h264_nvenc` test as `jellyfin`, then casting 1917.
 
+**Checked (2026-12-12).** The `h264_nvenc` test as `jellyfin` encoded all 72
+frames at 4.9× with no CUDA error. Casting 1917 again started a conversion
+that ran to the end of the film (1:58:57, 171,176 frames at 274 fps, 11.4×
+real time, fMP4 pieces); before the fix the same conversion stopped after
+29 ms. Whether the TV showed it correctly (1080p, SDR colours) is for the
+owner to confirm.
+
 **Loft TV is a Chromecast Ultra** (model NC2-6A5-D, per the model table in
 Wikipedia's Chromecast article). Google lists it as playing H.264 up to level
 4.2 at 1080p/60, HEVC Main and Main10 up to level 5.1 at 4K/60, VP9 profiles
