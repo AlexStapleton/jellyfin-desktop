@@ -22,6 +22,10 @@ The files are not code-signed. Windows SmartScreen may show **Windows protected 
 - **Resume after the TV stops a video by itself.** When the TV stops a video part-way through without being asked, Desktop asks: "*Title* stopped on *TV* at 6:19. Start it again from 6:09?" **Resume** starts it again 10 seconds earlier, with the same audio and subtitle tracks; the server converts it again from there. Not offered when you stopped it from Desktop, in the first minute, in the last 3 minutes, or for music. A stop from the TV remote or a phone also gets the question, because the TV does not say why it stopped.
 - **Windows: old files are removed when upgrading.** Files that earlier versions installed and nothing uses any more (about 31 MB: the DirectX shader compiler, Qt's own translations, unused Quick Controls styles and plugins) are deleted by the installer.
 - **Linux: media-control artwork** is given to the desktop as a small image file instead of inside every metadata update, so more desktops show it.
+- **Client Settings works with a keyboard or remote.** Changing a setting keeps your place instead of jumping back to the top. Escape or Back closes it. Each setting's help is shown under it instead of in a mouse-only tooltip. The Updates section shows only the buttons that apply.
+- **Connection screen.** Buttons show where the keyboard focus is, error text is easier to read, the error message is translated, small windows scroll instead of cutting off, and after 10 seconds a slow connection says it is still trying.
+- **When a page cannot load**, a panel now says so, with **Reload** and **Change server**. Before, the message was hidden behind the page.
+- **Faster and lighter.** Opening the app while it is already running hands over to the running copy about a third faster. During playback, Windows sends far fewer messages between the page and the app. Unused code and files were removed.
 
 ## Known issues
 
