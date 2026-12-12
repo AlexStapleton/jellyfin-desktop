@@ -313,6 +313,26 @@ job's log under `/var/log/jellyfin/` (`FFmpeg.Transcode-*.log` at 11:40:49).
 If GPU transcoding is broken, every file that needs path 3 will fail to cast
 this way, while playing fine in Desktop, which plays the file directly.
 
+**Cause found (2026-12-12).** The newest `FFmpeg.Transcode-*.log` on the
+server (an SDR 10-bit HEVC episode on Dec 11, a video conversion to
+`h264_nvenc`) ends with:
+
+```
+[CUDA] cu->cuInit(0) failed -> CUDA_ERROR_NO_DEVICE: no CUDA-capable device is detected
+Failed to set value 'cuda=cu:0' for option 'init_hw_device': Generic error in an external library
+```
+
+ffmpeg stops while opening the GPU, before reading the file. So **no video
+conversion works on this server**, HDR or not; tone mapping is never reached.
+The Jellyfin process cannot see an NVIDIA GPU. Usual causes on a Linux
+package install: the NVIDIA kernel module is not loaded (often after a kernel
+update without a rebuilt driver), the `/dev/nvidia*` device files are missing
+or not readable by the `jellyfin` user, or the service is sandboxed from
+devices. Next checks: `nvidia-smi`, `lsmod`, `ls -l /dev/nvidia*`, the
+service's device settings. Workaround until fixed: set hardware acceleration
+to **None** in the server's Playback → Transcoding settings (conversion on the
+CPU; 4K HDR tone mapping may be too slow for real time).
+
 **Loft TV is a Chromecast Ultra** (model NC2-6A5-D, per the model table in
 Wikipedia's Chromecast article). Google lists it as playing H.264 up to level
 4.2 at 1080p/60, HEVC Main and Main10 up to level 5.1 at 4K/60, VP9 profiles
