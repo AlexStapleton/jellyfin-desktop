@@ -313,16 +313,19 @@ Window
       else if (loadingInfo.status == WebEngineView.LoadSucceededStatus)
       {
         console.log("WebEngineLoadRequest success: " + loadingInfo.url);
+        loadError.visible = false
         Qt.callLater(reapplyTransparentBackground);
       }
       else if (loadingInfo.status == WebEngineView.LoadFailedStatus)
       {
         console.log("WebEngineLoadRequest failure: " + loadingInfo.url + " error code: " + loadingInfo.errorCode);
-        errorLabel.visible = true
-        errorLabel.text = "Error loading client, this is bad and should not happen<br>" +
-                          "You can try to <a href='reload'>reload</a> or head to our <a href='http://jellyfin.org'>support page</a><br><br>Actual Error: <pre>" +
-                          loadingInfo.errorString + " [" + loadingInfo.errorCode + "]</pre><br><br>" +
-                          "Please include the log file (in the app's logs folder) when asking for help."
+        // -3 is Chromium's ERR_ABORTED: another navigation replaced this one.
+        if (loadingInfo.errorCode === -3)
+          return;
+        loadError.details = loadingInfo.errorString + " [" + loadingInfo.errorCode + "]"
+        console.log("Showing the page load error: " + loadError.details)
+        loadError.visible = true
+        reloadButton.forceActiveFocus()
       }
     }
 
@@ -406,29 +409,71 @@ Window
     }
   }
 
-  Text
+  // Shown when a page cannot be loaded at all (the server went away mid-session, or a
+  // network error). The connection screen handles servers that cannot be reached.
+  Rectangle
   {
-    id: errorLabel
-    z: 5
-    anchors.centerIn: parent
-    color: "#999999"
-    linkColor: "#a85dc3"
-    text: "Generic error"
-    font.pixelSize: 32
-    font.bold: true
+    id: loadError
+    z: 150   // above the web view (z 100)
+    anchors.fill: parent
+    color: "#101010"
     visible: false
-    verticalAlignment: Text.AlignVCenter
-    textFormat: Text.StyledText
-    onLinkActivated:
+    property string details: ""
+
+    Column
     {
-      if (url == "reload")
+      anchors.centerIn: parent
+      width: Math.min(parent.width - 48, 560)
+      spacing: 16
+
+      Text
       {
-        errorLabel.visible = false
-        web.reload()
+        width: parent.width
+        color: "#dddddd"
+        font.pixelSize: 24
+        wrapMode: Text.Wrap
+        text: "The page could not be loaded"
       }
-      else
+      Text
       {
-        Qt.openUrlExternally(url)
+        width: parent.width
+        color: "#bbbbbb"
+        font.pixelSize: 16
+        wrapMode: Text.Wrap
+        text: "Check that the server is running and this computer is online, then reload. " +
+              "If it keeps happening, include the log file from the app's logs folder " +
+              "when asking for help."
+      }
+      Text
+      {
+        width: parent.width
+        color: "#999999"
+        font.pixelSize: 14
+        font.family: "monospace"
+        wrapMode: Text.WrapAnywhere
+        text: loadError.details
+      }
+      Row
+      {
+        spacing: 12
+        Button
+        {
+          id: reloadButton
+          text: "Reload"
+          KeyNavigation.right: changeServerButton
+          onClicked: { loadError.visible = false; web.reload() }
+          Keys.onReturnPressed: clicked()
+          Keys.onEnterPressed: clicked()
+        }
+        Button
+        {
+          id: changeServerButton
+          text: "Change server"
+          KeyNavigation.left: reloadButton
+          onClicked: { loadError.visible = false; components.window.showServerSelection() }
+          Keys.onReturnPressed: clicked()
+          Keys.onEnterPressed: clicked()
+        }
       }
     }
   }

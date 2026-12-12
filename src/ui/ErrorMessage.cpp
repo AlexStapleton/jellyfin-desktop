@@ -15,12 +15,15 @@ ErrorMessage::ErrorMessage(const QString& errorMessage, bool allowResetConfig)
   : QMessageBox(nullptr)
 {
   setIcon(Critical);
-  setText("Jellyfin Desktop encountered a fatal error and must exit");
+  setText("Jellyfin Desktop hit an error it cannot recover from and must close.");
   setDetailedText(errorMessage);
-  setInformativeText("Press help below to be redirected to our friendly support forums." \
-                     "Press reset to reset configuration to the default and try again." \
-                     "Press abort to exit.");
-  setWindowTitle("Jellyfin Desktop Fatal Error!");
+  QString info = "Help opens the Jellyfin website.";
+  if (allowResetConfig)
+    info += " Reset saves your current settings to a backup file, restores the defaults "
+            "and starts the app again.";
+  info += " Abort closes the app.";
+  setInformativeText(info);
+  setWindowTitle("Jellyfin Desktop error");
 
   auto exitButton = addButton(Abort);
   auto helpButton = addButton(Help);

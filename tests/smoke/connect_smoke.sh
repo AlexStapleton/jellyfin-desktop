@@ -9,6 +9,7 @@
 #   SMOKE_TIMEOUT  seconds to wait for each expected log line (default 60)
 #   SMOKE_PORT     port for the fake server (default 0: pick a free one)
 #   SMOKE_KEEP=1   keep the work directory (logs, config) afterwards
+#   SMOKE_SHOT_DIR save screenshots there (needs ImageMagick's import)
 #
 # To add a scenario, write a scenario_<name> function below and add <name> to
 # ALL_SCENARIOS. The helpers give each scenario its own config directory, app
@@ -16,7 +17,7 @@
 
 set -euo pipefail
 
-ALL_SCENARIOS=(connect sso reset updates)
+ALL_SCENARIOS=(connect sso reset updates loadfail)
 
 APP="${1:?usage: connect_smoke.sh <path-to-jellyfin-desktop> [scenario...]}"
 shift
@@ -341,6 +342,22 @@ scenario_updates() {
   if ! grep -q "SMOKE-SETTINGS-ESCAPE closed" "$APP_LOG"; then
     log "FAIL: Escape did not close the settings dialog"
     return 1
+  fi
+  check_no_external_open
+  stop_app
+}
+
+# A page that cannot be loaded (the server dropped the connection) shows the
+# app's error panel.
+scenario_loadfail() {
+  new_config loadfail "${SERVER_URL}#loadfail"
+  : > "$BROWSER_LOG"
+  start_app "$WORK/loadfail/app.log" --log-level debug
+  wait_for_log "WebEngineLoadRequest failure: ${SERVER_URL}loadfail"
+  wait_for_log "Showing the page load error"
+  if [[ -n "${SMOKE_SHOT_DIR:-}" ]] && command -v import > /dev/null; then
+    sleep 1
+    import -window root "$SMOKE_SHOT_DIR/loadfail.png" || true
   fi
   check_no_external_open
   stop_app

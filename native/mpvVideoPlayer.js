@@ -237,10 +237,11 @@
 
                 try {
                     await confirm({
-                        title: "Playback Failed",
-                        text: `Playback failed with error "${error}". Retry with transcode? (Note this may hang the player.)`,
+                        title: "Playback failed",
+                        text: `This video could not be played (${error}). Try again with the server ` +
+                            `converting it? It can take longer to start, and the player may stop responding.`,
                         cancelText: "Cancel",
-                        confirmText: "Retry"
+                        confirmText: "Try again"
                     });
                 } catch (ex) {
                     // User declined retry

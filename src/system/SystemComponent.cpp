@@ -20,6 +20,7 @@
 #include <QDebug>
 #include <QRegularExpression>
 #include <QPointer>
+#include <QWindow>
 #include <QVariant>
 #include <functional>
 
@@ -937,8 +938,24 @@ void SystemComponent::confirmAndRunInstaller()
   box->setDefaultButton(QMessageBox::Yes);
   box->button(QMessageBox::Yes)->setText(QStringLiteral("Install and restart"));
   box->button(QMessageBox::No)->setText(QStringLiteral("Later"));
-  box->setWindowFlag(Qt::WindowStaysOnTopHint);
   box->setAttribute(Qt::WA_DeleteOnClose);
+  // Keep the question above the app window, centred on it. Only without that window
+  // does it stay above every other program.
+  QWindow* mainWindow = nullptr;
+  for (QWindow* window : QGuiApplication::topLevelWindows())
+  {
+    if (window->objectName() == QLatin1String("mainWindow"))
+      mainWindow = window;
+  }
+  if (mainWindow)
+  {
+    box->winId();
+    box->windowHandle()->setTransientParent(mainWindow);
+  }
+  else
+  {
+    box->setWindowFlag(Qt::WindowStaysOnTopHint);
+  }
   connect(box, &QMessageBox::finished, this, [this](int result) {
     m_confirmingUpdate = false;
     if (result != QMessageBox::Yes)

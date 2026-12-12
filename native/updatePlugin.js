@@ -58,10 +58,10 @@ class updatePlugin {
                     await new Promise(resolve => setTimeout(resolve, 3000));
 
                     await confirm({
-                        title: "Update Available",
+                        title: "Update available",
                         text: `Jellyfin Desktop ${version} is available. You have ${currentVersion}.` +
                             (canInstall
-                                ? " Update now downloads it and asks before installing."
+                                ? " Update now downloads it, then asks you before it installs."
                                 : ""),
                         cancelText: "Later",
                         confirmText: canInstall ? "Update now" : "Download"

@@ -37,6 +37,10 @@ if (location.hash === "#reset" && !sessionStorage.getItem("smoke-reset")) {
     window.api.window.showServerSelection();
   });
 }
+if (location.hash === "#loadfail") {
+  // The server drops the connection for this path, so the load fails.
+  setTimeout(() => { window.location = "/loadfail"; }, 500);
+}
 if (location.hash === "#updates") {
   // Opens Client Settings and reports its Updates section; clicks Check for
   // updates when the build has the update check.
@@ -152,6 +156,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
             # The identity provider sends the user back with a script, which
             # Chromium reports as a clicked link.
             self._send(IDP_PAGE.replace(b"PORT", str(port).encode()), "text/html; charset=utf-8")
+        elif path == "/loadfail":
+            # Close without an answer: Chromium reports ERR_EMPTY_RESPONSE.
+            self.close_connection = True
         elif path.lower() == "/system/info/public":
             self._send(SYSTEM_INFO, "application/json")
         else:
