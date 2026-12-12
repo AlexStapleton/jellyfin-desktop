@@ -319,6 +319,29 @@ scenario_updates() {
     sleep 0.5
   done
   grep -oE "SMOKE-UPDATES-(VERSION|INITIAL|CHECKED|NO-CHECK).*" "$APP_LOG" | sort -u | while read -r line; do log "$line"; done
+  # Only the buttons that apply may show (Jellyfin's button style once kept
+  # all three visible in every state).
+  if grep -q "SMOKE-UPDATES-CHECKED You have the newest version" "$APP_LOG" &&
+     ! grep -q "SMOKE-UPDATES-CHECKED You have the newest version. | buttons: Check for updates$" "$APP_LOG"; then
+    log "FAIL: buttons that do not apply are shown"
+    return 1
+  fi
+  # Keyboard use of the dialog: focus starts inside, survives a change,
+  # and Escape closes it.
+  wait_for_log "SMOKE-SETTINGS-ESCAPE"
+  grep -oE "SMOKE-SETTINGS-[A-Z-]+ .*" "$APP_LOG" | sort -u | while read -r line; do log "$line"; done
+  if ! grep -q "SMOKE-SETTINGS-FOCUS inside" "$APP_LOG"; then
+    log "FAIL: focus did not start in the settings dialog"
+    return 1
+  fi
+  if grep -q "SMOKE-SETTINGS-KEEPS-FOCUS no$" "$APP_LOG"; then
+    log "FAIL: changing a setting lost keyboard focus"
+    return 1
+  fi
+  if ! grep -q "SMOKE-SETTINGS-ESCAPE closed" "$APP_LOG"; then
+    log "FAIL: Escape did not close the settings dialog"
+    return 1
+  fi
   check_no_external_open
   stop_app
 }

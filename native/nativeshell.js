@@ -381,62 +381,74 @@ window.NativeShell.AppHost = {
     }
 };
 
+// Styles for Client Settings, added to the page once.
+function addSettingsStyles() {
+    if (document.getElementById("jmpSettingsStyles")) return;
+    const style = document.createElement("style");
+    style.id = "jmpSettingsStyles";
+    style.textContent = `
+        #jmpSettingsDialog .formDialogHeader { display: flex; align-items: center; }
+        #jmpSettingsDialog .formDialogHeader .btnCancel { margin: 0 0.5em 0 0.2em; }
+        #jmpSettingsDialog .settingHelp { margin-top: 0.4em; }
+        #jmpSettingsDialog legend h4 { font-weight: 400; }`;
+    document.head.appendChild(style);
+}
+
+// Shows or hides a control. Jellyfin's button styles set display, which
+// overrides the hidden attribute alone.
+function setShown(element, shown) {
+    element.hidden = !shown;
+    element.style.display = shown ? "" : "none";
+}
+
+let settingsModalOpen = null;
+
 async function showSettingsModal() {
     await initCompleted;
+    if (settingsModalOpen) {
+        settingsModalOpen.focus();
+        return;
+    }
+    addSettingsStyles();
 
-    const tooltipCSS = `
-        .tooltip {
-            position: relative;
-            display: inline-block;
-            margin-left: 0.5rem;
-            font-size: 18px;
-            vertical-align: sub;
-        }
-
-        .tooltip .tooltip-text {
-            visibility: hidden;
-            width: max-content;
-            max-width: 40em;
-            background-color: black;
-            color: white;
-            text-align: left;
-            position: absolute;
-            z-index: 1;
-            border-radius: 6px;
-            padding: 5px;
-            top: -4px;
-            left: 25px;
-            border: solid 1px grey;
-            font-size: 12px;
-        }
-
-        .tooltip:hover .tooltip-text {
-            visibility: visible;
-        }`;
-
-    var style = document.createElement('style')
-    style.innerText = tooltipCSS
-    document.head.appendChild(style)
-
+    const opener = document.activeElement;
     const modalContainer = document.createElement("div");
     modalContainer.className = "dialogContainer";
     modalContainer.style.backgroundColor = "rgba(0,0,0,0.5)";
     modalContainer.addEventListener("click", e => {
         if (e.target == modalContainer) {
-            modalContainer.remove();
+            close();
         }
     });
     document.body.appendChild(modalContainer);
 
     const modalContainer2 = document.createElement("div");
+    modalContainer2.id = "jmpSettingsDialog";
     modalContainer2.className = "focuscontainer dialog dialog-fixedSize dialog-small formDialog opened";
+    modalContainer2.setAttribute("role", "dialog");
+    modalContainer2.setAttribute("aria-modal", "true");
+    modalContainer2.setAttribute("aria-labelledby", "jmpSettingsTitle");
     modalContainer.appendChild(modalContainer2);
 
     const modalHeader = document.createElement("div");
     modalHeader.className = "formDialogHeader";
     modalContainer2.appendChild(modalHeader);
 
+    // A back arrow, as on Jellyfin's own dialogs.
+    const back = document.createElement("button");
+    back.type = "button";
+    back.className = "paper-icon-button-light btnCancel autoSize";
+    back.setAttribute("aria-label", "Close");
+    back.title = "Close";
+    const backIcon = document.createElement("span");
+    backIcon.className = "material-icons arrow_back";
+    backIcon.setAttribute("aria-hidden", "true");
+    back.appendChild(backIcon);
+    back.addEventListener("click", () => close());
+    modalHeader.appendChild(back);
+
     const title = document.createElement("h3");
+    title.id = "jmpSettingsTitle";
     title.className = "formDialogHeaderTitle";
     title.textContent = "Client Settings";
     modalHeader.appendChild(title);
@@ -447,7 +459,22 @@ async function showSettingsModal() {
     modalContents.style.marginBottom = "6.2em";
     modalContainer2.appendChild(modalContents);
 
-    const settingUpdateHandlers = {};
+    // The control of each setting, by section and key, so a value the app
+    // sends back (every change is echoed) updates the control in place: a
+    // rebuild would lose keyboard focus.
+    const controls = {};
+    const showValue = (section, key) => {
+        const control = controls[section]?.[key];
+        if (!control) return;
+        const value = jmpInfo.settings[section][key];
+        if (control.type === "checkbox") {
+            if (control.checked !== !!value) control.checked = !!value;
+        } else if (control.value !== String(value ?? "")) {
+            control.value = value ?? "";
+        }
+    };
+
+    const rebuildSection = {};
     for (const sectionOrder of jmpInfo.sections.sort((a, b) => a.order - b.order)) {
         const section = sectionOrder.key;
         const group = document.createElement("fieldset");
@@ -456,10 +483,12 @@ async function showSettingsModal() {
         group.style.outline = 0;
         modalContents.appendChild(group);
 
-        const createSection = async (clear) => {
-            if (clear) {
-                group.innerHTML = "";
-            }
+        const createSection = () => {
+            // Keep focus on the same setting when the section is rebuilt.
+            const focusedKey = group.contains(document.activeElement)
+                ? document.activeElement.dataset.settingKey : null;
+            group.innerHTML = "";
+            controls[section] = {};
 
             const values = jmpInfo.settings[section];
             const settings = jmpInfo.settingsDescriptions[section];
@@ -481,24 +510,23 @@ async function showSettingsModal() {
                 label.className = "inputContainer";
                 label.style.marginBottom = "1.8em";
                 label.style.display = "block";
+                const name = setting.displayName ? setting.displayName : setting.key;
+                const settingKey = `${section}.${setting.key}`;
 
-                let helpElement;
+                // Help is shown under the control, so it can be read without a
+                // mouse, and is announced with it.
+                let help = null;
                 if (setting.help) {
-                    helpElement = document.createElement("div");
-                    helpElement.className = "tooltip";
-                    const helpIcon = document.createElement("span");
-                    helpIcon.style.fontSize = "18px"
-                    helpIcon.className = "material-icons help_outline";
-                    helpElement.appendChild(helpIcon);
-                    const tooltipElement = document.createElement("span");
-                    tooltipElement.className = "tooltip-text";
-                    tooltipElement.innerText = setting.help;
-                    helpElement.appendChild(tooltipElement);
+                    help = document.createElement("div");
+                    help.className = "fieldDescription settingHelp";
+                    help.id = "jmpHelp-" + settingKey.replace(/[^A-Za-z0-9_-]/g, "_");
+                    help.textContent = setting.help;
                 }
 
+                let control;
                 if (setting.options) {
                     const safeValues = {};
-                    const control = document.createElement("select");
+                    control = document.createElement("select");
                     control.className = "emby-select-withcolor emby-select";
                     for (const option of setting.options) {
                         safeValues[String(option.value)] = option.value;
@@ -519,14 +547,13 @@ async function showSettingsModal() {
                     control.addEventListener("change", async (e) => {
                         jmpInfo.settings[section][setting.key] = safeValues[e.target.value];
                     });
-                    const labelText = document.createElement('label');
+                    const labelText = document.createElement("span");
                     labelText.className = "inputLabel";
-                    labelText.textContent = (setting.displayName ? setting.displayName : setting.key) + ": ";
+                    labelText.textContent = name + ": ";
                     label.appendChild(labelText);
-                    if (helpElement) label.appendChild(helpElement);
                     label.appendChild(control);
                 } else if (setting.inputType === "textarea") {
-                    const control = document.createElement("textarea");
+                    control = document.createElement("textarea");
                     control.className = "emby-select-withcolor emby-select";
                     control.style = "resize: none;"
                     control.value = values[setting.key];
@@ -534,40 +561,54 @@ async function showSettingsModal() {
                     control.addEventListener("change", e => {
                         jmpInfo.settings[section][setting.key] = e.target.value;
                     });
-                    const labelText = document.createElement('label');
+                    const labelText = document.createElement("span");
                     labelText.className = "inputLabel";
-                    labelText.textContent = (setting.displayName ? setting.displayName : setting.key) + ": ";
+                    labelText.textContent = name + ": ";
                     label.appendChild(labelText);
-                    if (helpElement) label.appendChild(helpElement);
                     label.appendChild(control);
                 } else {
-                    const control = document.createElement("input");
+                    control = document.createElement("input");
                     control.type = "checkbox";
                     control.checked = values[setting.key];
                     control.addEventListener("change", e => {
                         jmpInfo.settings[section][setting.key] = e.target.checked;
                     });
                     label.appendChild(control);
-                    label.appendChild(document.createTextNode(" " + (setting.displayName ? setting.displayName : setting.key)));
-                    if (helpElement) label.appendChild(helpElement);
+                    label.appendChild(document.createTextNode(" " + name));
+                }
+                control.dataset.settingKey = settingKey;
+                controls[section][setting.key] = control;
+                if (help) {
+                    control.setAttribute("aria-describedby", help.id);
+                    label.appendChild(help);
                 }
 
                 group.appendChild(label);
             }
+
+            if (focusedKey) {
+                group.querySelector(`[data-setting-key="${CSS.escape(focusedKey)}"]`)?.focus();
+            }
         };
-        settingUpdateHandlers[section] = () => createSection(true);
+        rebuildSection[section] = createSection;
         createSection();
     }
 
-    const onSectionUpdate = (section) => {
-        if (section in settingUpdateHandlers) {
-            settingUpdateHandlers[section]();
+    // New descriptions (other options, a setting shown or hidden): rebuild.
+    const onDescriptionsUpdate = (section) => {
+        rebuildSection[section]?.();
+    };
+    // New values: show them in the existing controls.
+    const onValuesUpdate = (section) => {
+        for (const key of Object.keys(controls[section] || {})) {
+            showValue(section, key);
         }
     };
-    jmpInfo.settingsDescriptionsUpdate.push(onSectionUpdate);
-    jmpInfo.settingsUpdate.push(onSectionUpdate);
+    jmpInfo.settingsDescriptionsUpdate.push(onDescriptionsUpdate);
+    jmpInfo.settingsUpdate.push(onValuesUpdate);
 
-    modalContents.appendChild(createUpdatesSection(() => document.body.contains(modalContainer)));
+    const updates = createUpdatesSection();
+    modalContents.appendChild(updates.element);
 
     if (jmpInfo.settings.main.userWebClient) {
         const group = document.createElement("fieldset");
@@ -583,7 +624,7 @@ async function showSettingsModal() {
         legendSubHeader.textContent = (
             "The server you first connected to is your saved server. " +
             "It provides the web client for Jellyfin in the absence of a bundled one. " +
-            "You can use this option to change it to another one. This does NOT log you off."
+            "You can use this option to change it to another one. This does not sign you out."
         );
         legend.appendChild(legendSubHeader);
         group.appendChild(legend);
@@ -606,20 +647,69 @@ async function showSettingsModal() {
     closeContainer.className = "formDialogFooter";
     modalContents.appendChild(closeContainer);
 
-    const close = document.createElement("button");
-    close.className = "raised button-cancel block btnCancel formDialogFooterItem emby-button";
-    close.textContent = "Close"
-    close.addEventListener("click", () => {
-        modalContainer.remove();
+    const closeButton = document.createElement("button");
+    closeButton.className = "raised button-cancel block btnCancel formDialogFooterItem emby-button";
+    closeButton.textContent = "Close"
+    closeButton.addEventListener("click", () => close());
+    closeContainer.appendChild(closeButton);
+
+    // Escape (or a remote's Back) closes the dialog. Caught before Jellyfin's
+    // own handlers, which would navigate back in the page behind it.
+    const onKey = (e) => {
+        if (e.key === "Escape" || e.key === "GoBack" || e.key === "BrowserBack") {
+            e.preventDefault();
+            e.stopImmediatePropagation();
+            close();
+        }
+    };
+    window.addEventListener("keydown", onKey, true);
+
+    // Keyboard focus stays in the dialog: Tab from the last control goes to
+    // the first, and Shift+Tab from the first to the last.
+    modalContainer2.addEventListener("keydown", (e) => {
+        if (e.key !== "Tab") return;
+        const focusable = [...modalContainer2.querySelectorAll("button, select, textarea, input")]
+            .filter((el) => !el.disabled && el.offsetParent !== null);
+        if (!focusable.length) return;
+        const first = focusable[0];
+        const last = focusable[focusable.length - 1];
+        if (e.shiftKey && document.activeElement === first) {
+            e.preventDefault();
+            last.focus();
+        } else if (!e.shiftKey && document.activeElement === last) {
+            e.preventDefault();
+            first.focus();
+        }
     });
-    closeContainer.appendChild(close);
+
+    function close() {
+        if (settingsModalOpen !== modalContainer2) return;
+        settingsModalOpen = null;
+        window.removeEventListener("keydown", onKey, true);
+        for (const [list, handler] of [[jmpInfo.settingsDescriptionsUpdate, onDescriptionsUpdate],
+                                       [jmpInfo.settingsUpdate, onValuesUpdate]]) {
+            const index = list.indexOf(handler);
+            if (index >= 0) list.splice(index, 1);
+        }
+        updates.dispose();
+        modalContainer.remove();
+        if (opener && document.contains(opener) && typeof opener.focus === "function") {
+            opener.focus();
+        }
+    }
+
+    settingsModalOpen = modalContainer2;
+    modalContainer2.tabIndex = -1;
+    const firstControl = modalContents.querySelector("select, textarea, input, button");
+    (firstControl || modalContainer2).focus();
 }
 
 // The Updates section of Client Settings: this build's version, a check for a
 // newer release and, where the app can update itself (an installed Windows
 // build), download and install. The native side does the work and asks before
-// installing; this only shows its state. isOpen() tells when the dialog is gone.
-function createUpdatesSection(isOpen) {
+// installing; this only shows its state. Returns { element, dispose }: dispose()
+// disconnects it from the app when the dialog closes.
+function createUpdatesSection() {
     const system = window.api.system;
     const group = document.createElement("fieldset");
     group.className = "editItemMetadataForm editMetadataForm dialog-content-centered";
@@ -639,7 +729,10 @@ function createUpdatesSection(isOpen) {
     group.appendChild(versionLine);
 
     const statusLine = document.createElement("div");
+    statusLine.className = "fieldDescription";
     statusLine.style.marginBottom = "1em";
+    statusLine.setAttribute("role", "status");
+    statusLine.setAttribute("aria-live", "polite");
     group.appendChild(statusLine);
 
     const buttons = document.createElement("div");
@@ -660,9 +753,12 @@ function createUpdatesSection(isOpen) {
     const checkButton = makeButton("Check for updates", () => system.checkForUpdatesNow());
     const installButton = makeButton("Download and install", () => system.installUpdate());
     const cancelButton = makeButton("Cancel", () => system.cancelUpdate());
+    // Nothing to press until the app has said what it can do.
+    for (const button of [checkButton, installButton, cancelButton]) setShown(button, false);
 
     let status = null;
     let progressText = "";
+    let disposed = false;
     const megabytes = (bytes) => (bytes / 1048576).toFixed(0);
 
     const render = () => {
@@ -691,28 +787,24 @@ function createUpdatesSection(isOpen) {
                 text = status.newer ? `Version ${latest} is available.` : "Not checked yet.";
                 break;
         }
-        statusLine.textContent = text;
+        // Progress changes the text several times a second: only touch it
+        // when it changes, so screen readers aren't flooded.
+        if (statusLine.textContent !== text) statusLine.textContent = text;
 
-        checkButton.hidden = !status.checkAvailable || busy;
-        installButton.hidden = !status.newer || busy;
+        setShown(checkButton, status.checkAvailable && !busy);
+        setShown(installButton, status.newer && !busy);
         installButton.textContent = !status.canInstall
             ? "Open release page"
             : (state === "downloaded" ? "Install update" : "Download and install");
-        cancelButton.hidden = state !== "downloading";
+        setShown(cancelButton, state === "downloading");
     };
 
     const onStatus = (newStatus) => {
-        if (!isOpen()) {
-            system.updateStatusChanged.disconnect(onStatus);
-            system.updateDownloadProgress.disconnect(onProgress);
-            return;
-        }
         if (newStatus.state !== "downloading") progressText = "";
         status = newStatus;
         render();
     };
     const onProgress = (received, total) => {
-        if (!isOpen()) return;
         progressText = total > 0
             ? ` ${megabytes(received)} of ${megabytes(total)} MB`
             : ` ${megabytes(received)} MB`;
@@ -721,12 +813,17 @@ function createUpdatesSection(isOpen) {
     system.updateStatusChanged.connect(onStatus);
     system.updateDownloadProgress.connect(onProgress);
     system.updateStatus((initial) => {
-        if (!status) {
+        if (!status && !disposed) {
             status = initial;
             render();
         }
     });
-    return group;
+    const dispose = () => {
+        disposed = true;
+        system.updateStatusChanged.disconnect(onStatus);
+        system.updateDownloadProgress.disconnect(onProgress);
+    };
+    return { element: group, dispose };
 }
 
 let lastFullscreenState = window.jmpInfo.settings.main.fullscreen;

@@ -42,6 +42,12 @@ if (location.hash === "#updates") {
   // updates when the build has the update check.
   const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
   window.initCompleted.then(async () => {
+    // Jellyfin's button style sets display, which beats the hidden attribute:
+    // buttons must be hidden in a way that survives it.
+    const css = document.createElement("style");
+    css.textContent = ".emby-button { display: inline-flex; }";
+    document.head.appendChild(css);
+    const shown = (b) => getComputedStyle(b).display !== "none";
     window.NativeShell.openClientSettings();
     const find = () => [...document.querySelectorAll("fieldset")]
       .find((f) => f.querySelector("h2")?.textContent === "Updates");
@@ -55,22 +61,43 @@ if (location.hash === "#updates") {
     await sleep(500);
     console.log("SMOKE-UPDATES-VERSION " + lines[0].textContent);
     console.log("SMOKE-UPDATES-INITIAL " + lines[1].textContent);
+    const dialog = document.getElementById("jmpSettingsDialog");
+    console.log("SMOKE-SETTINGS-FOCUS " + (dialog && dialog.contains(document.activeElement) ? "inside" : "outside"));
     const check = [...section.querySelectorAll("button")].find((b) => b.textContent === "Check for updates");
-    if (!check || check.hidden) {
+    if (!check || !shown(check)) {
       console.log("SMOKE-UPDATES-NO-CHECK");
-      return;
+    } else {
+      check.click();
+      for (let i = 0; i < 300; i++) {
+        await sleep(100);
+        const text = lines[1].textContent;
+        if (text && !text.startsWith("Checking")) break;
+      }
+      const buttons = [...section.querySelectorAll("button")].filter(shown).map((b) => b.textContent);
+      console.log("SMOKE-UPDATES-CHECKED " + lines[1].textContent + " | buttons: " + buttons.join(", "));
+      if (location.search === "?press-install") {
+        [...section.querySelectorAll("button")].find((b) => shown(b) && b.textContent === "Open release page")?.click();
+        return;
+      }
     }
-    check.click();
-    for (let i = 0; i < 300; i++) {
-      await sleep(100);
-      const text = lines[1].textContent;
-      if (text && !text.startsWith("Checking")) break;
+
+    // Changing a setting keeps keyboard focus on it (the app echoes every
+    // change back; that must not rebuild the section under the focus).
+    const box = document.querySelector('[data-setting-key="main.checkForUpdates"]');
+    if (box) {
+      box.focus();
+      box.click();
+      await sleep(1000);
+      console.log("SMOKE-SETTINGS-KEEPS-FOCUS " + (document.activeElement === box ? "yes" : "no"));
+      box.click();
+      await sleep(500);
+    } else {
+      console.log("SMOKE-SETTINGS-KEEPS-FOCUS no-checkbox");
     }
-    const buttons = [...section.querySelectorAll("button")].filter((b) => !b.hidden).map((b) => b.textContent);
-    console.log("SMOKE-UPDATES-CHECKED " + lines[1].textContent + " | buttons: " + buttons.join(", "));
-    if (location.search === "?press-install") {
-      [...section.querySelectorAll("button")].find((b) => !b.hidden && b.textContent === "Open release page")?.click();
-    }
+    // Escape closes the dialog.
+    document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    await sleep(300);
+    console.log("SMOKE-SETTINGS-ESCAPE " + (document.getElementById("jmpSettingsDialog") ? "still-open" : "closed"));
   });
 }
 </script>
