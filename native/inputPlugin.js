@@ -246,7 +246,7 @@ class inputPlugin {
                     });
 
                     on('playing', () => {
-                        notify.notifyPlaybackState('Playing');
+                        notify.notifyPlaybackState('Playing', playbackManager.isPlayingVideo(player));
 
                         updateQueueState();
 
@@ -268,7 +268,7 @@ class inputPlugin {
                     });
 
                     on('pause', () => {
-                        notify.notifyPlaybackState('Paused');
+                        notify.notifyPlaybackState('Paused', false);
 
                         const currentPos = playbackManager.currentTime();
                         if (currentPos !== undefined && currentPos !== null) {
