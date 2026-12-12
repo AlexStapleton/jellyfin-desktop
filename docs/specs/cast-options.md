@@ -346,6 +346,13 @@ all**, while Jellyfin is set to NVENC. Two ways to fix it:
 - Or use the Intel UHD 630 (QSV/VAAPI in Jellyfin): no driver install, the
   `jellyfin` user needs access to `/dev/dri/renderD*` (the `render` group).
 
+`dpkg -l` shows the 580 driver **was** installed and later removed:
+`nvidia-dkms-580-server` 580.178.04 is in state `rc` (removed, configuration
+kept), while `nvidia-kernel-common-580-server` is still installed at a newer
+580.196.07. Kernel 6.8.0-155-generic. So the fix is to reinstall the
+`580-server` driver packages; `/var/log/apt/history.log*` shows what removed
+it, to stop it happening again.
+
 **Loft TV is a Chromecast Ultra** (model NC2-6A5-D, per the model table in
 Wikipedia's Chromecast article). Google lists it as playing H.264 up to level
 4.2 at 1080p/60, HEVC Main and Main10 up to level 5.1 at 4K/60, VP9 profiles
