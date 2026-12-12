@@ -171,26 +171,6 @@ QString Paths::socketName(const QString& serverName)
 }
 
 /////////////////////////////////////////////////////////////////////////////////////////
-QString Paths::soundsPath(const QString& sound)
-{
-  // check local filesystem first
-  auto localSound = ProfileManager::activeProfile().dataDir("sounds/" + sound);
-
-  QFileInfo f(localSound);
-  if (f.exists())
-    return f.absoluteFilePath();
-
-  f = QFileInfo(":/sounds/" + sound);
-  if (!f.exists())
-  {
-    qWarning() << "Can't find sound:" << sound;
-    return QString();
-  }
-
-  return f.absoluteFilePath();
-}
-
-/////////////////////////////////////////////////////////////////////////////////////////
 QString Paths::webClientPath(const QString& mode)
 {
   QString webName = QString("web-client/%1").arg(mode);

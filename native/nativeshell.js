@@ -384,7 +384,7 @@ function addSettingsStyles() {
     style.textContent = `
         #jmpSettingsDialog .formDialogHeader { display: flex; align-items: center; }
         #jmpSettingsDialog .formDialogHeader .btnCancel { margin: 0 0.5em 0 0.2em; }
-        #jmpSettingsDialog .settingHelp { margin-top: 0.4em; }
+        #jmpSettingsDialog .settingHelp { margin-top: 0.4em; white-space: pre-line; }
         #jmpSettingsDialog legend h4 { font-weight: 400; }`;
     document.head.appendChild(style);
 }
