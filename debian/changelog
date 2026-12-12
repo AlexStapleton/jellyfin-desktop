@@ -1,3 +1,17 @@
+jellyfin-desktop (2.4.0-1) unstable; urgency=medium
+
+  * Chromecast: offer to resume when the TV stops a video part-way through
+  * Client Settings: keyboard and remote friendly, help shown under each
+    setting, Updates section shows only the buttons that apply
+  * Connection screen: focus ring, readable and translated errors,
+    slow-connection hint
+  * A visible panel with Reload and Change server when a page cannot load
+  * MPRIS: artwork given as a file
+  * Smaller AppImage (unused libraries and tools removed)
+  * Faster second launch; less traffic between the page and the app
+
+ -- Jellyfin Desktop fork <noreply@github.com>  Sat, 12 Dec 2026 23:00:00 +0000
+
 jellyfin-desktop (2.3.0-1) unstable; urgency=medium
 
   * Updates section in Client Settings with a check for updates

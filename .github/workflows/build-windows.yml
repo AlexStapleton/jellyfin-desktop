@@ -414,6 +414,79 @@ jobs:
 
         $code = Invoke-Setup (Join-Path $dir 'unins000.exe') '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART'
         if ($code -ne 0) { throw "Uninstall failed with exit code $code." }
+    - name: Check the upgrade from the newest published release
+      # What most users will do: the published release's installer, then this
+      # build's installer started as the app's updater starts it. The previous
+      # step upgrades a build over itself; this one starts from the real
+      # files of the last release (checked against its SHA256SUMS.txt).
+      shell: pwsh
+      timeout-minutes: 10
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        $headers = @{ Authorization = "Bearer $env:GH_TOKEN"; 'X-GitHub-Api-Version' = '2022-11-28' }
+        $release = Invoke-RestMethod -Headers $headers "https://api.github.com/repos/$env:GITHUB_REPOSITORY/releases/latest"
+        $oldAsset = @($release.assets | Where-Object { $_.name -match '^JellyfinDesktop-.+-x64\.exe$' })
+        $sumsAsset = @($release.assets | Where-Object { $_.name -eq 'SHA256SUMS.txt' })
+        if ($oldAsset.Count -ne 1 -or $sumsAsset.Count -ne 1) { throw "Release $($release.tag_name) has no single installer and SHA256SUMS.txt." }
+        $old = Join-Path $env:RUNNER_TEMP $oldAsset[0].name
+        $sums = Join-Path $env:RUNNER_TEMP 'SHA256SUMS-latest.txt'
+        Invoke-WebRequest -Uri $oldAsset[0].browser_download_url -OutFile $old
+        Invoke-WebRequest -Uri $sumsAsset[0].browser_download_url -OutFile $sums
+        $want = @(Get-Content $sums | Where-Object { $_ -match "^([0-9a-fA-F]{64})\s+\*?$([regex]::Escape($oldAsset[0].name))$" } | ForEach-Object { $Matches[1].ToLower() })
+        $have = (Get-FileHash -Algorithm SHA256 $old).Hash.ToLower()
+        if ($want.Count -ne 1 -or $want[0] -ne $have) { throw "$($oldAsset[0].name) does not match its SHA256SUMS.txt." }
+        $oldVersion = $oldAsset[0].name -replace '^JellyfinDesktop-(.+)-x64\.exe$', '$1'
+        $setup = @(Get-ChildItem -Path build -Filter 'JellyfinDesktop-*-x64.exe' -File)[0].FullName
+        $newVersion = (Split-Path $setup -Leaf) -replace '^JellyfinDesktop-(.+)-x64\.exe$', '$1'
+        Write-Host "Upgrade $($release.tag_name) ($oldVersion) to $newVersion"
+
+        $dir = Join-Path $env:RUNNER_TEMP 'Jellyfin Desktop release upgrade test'
+        $log = Join-Path $env:RUNNER_TEMP 'release-upgrade-install.log'
+        $app = Join-Path $dir 'Jellyfin Desktop.exe'
+        $key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\{a78bea4a-5bd0-4aa3-bdf3-579b4f58a921}_is1'
+        function Invoke-Setup([string]$file, [string]$arguments) {
+          $proc = Start-Process -FilePath $file -PassThru -ArgumentList $arguments
+          $null = $proc.Handle
+          if (-not $proc.WaitForExit(300000)) { $proc | Stop-Process -Force; throw "$file did not finish within 5 minutes." }
+          return $proc.ExitCode
+        }
+
+        $code = Invoke-Setup $old "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CURRENTUSER /DIR=`"$dir`""
+        if ($code -ne 0) { throw "Installing $oldVersion failed with exit code $code." }
+        Get-Process -Name 'Jellyfin Desktop' -ErrorAction SilentlyContinue | Stop-Process -Force
+        $installed = (Get-ItemProperty -Path $key).DisplayVersion
+        if ($installed -ne $oldVersion) { throw "Installed version is '$installed', expected '$oldVersion'." }
+        $devtools = Join-Path $dir 'resources\qtwebengine_devtools_resources.pak'
+        $hadDevtools = Test-Path $devtools
+
+        $code = Invoke-Setup $setup "/SILENT /SUPPRESSMSGBOXES /NORESTART /CLOSEAPPLICATIONS /CURRENTUSER /DIR=`"$dir`" /RELAUNCH=1 /LOG=`"$log`""
+        if ($code -ne 0) { Get-Content $log -Tail 40; throw "Upgrade from $oldVersion failed with exit code $code." }
+        $started = $null
+        for ($i = 0; $i -lt 60 -and -not $started; $i++) {
+          Start-Sleep -Milliseconds 500
+          $started = Get-Process -Name 'Jellyfin Desktop' -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $app }
+        }
+        if (-not $started) { Get-Content $log -Tail 40; throw "The upgrade from $oldVersion did not start the app again." }
+        $installed = (Get-ItemProperty -Path $key).DisplayVersion
+        if ($installed -ne $newVersion) { throw "After the upgrade the version is '$installed', expected '$newVersion'." }
+        if ($hadDevtools -and (Test-Path $devtools)) { throw "The upgrade from $oldVersion left the DevTools pack behind." }
+        Select-String -Path $log -Pattern 'VC\+\+ runtime' | ForEach-Object { Write-Host $_.Line }
+
+        $proc = @($started)[0]
+        Start-Sleep -Seconds 15
+        $proc.Refresh()
+        if ($proc.HasExited) { throw "The upgraded app exited by itself within 15 s (exit code $($proc.ExitCode))." }
+        for ($i = 0; $i -lt 30 -and $proc.MainWindowHandle -eq 0; $i++) { Start-Sleep -Seconds 1; $proc.Refresh() }
+        if ($proc.MainWindowHandle -eq 0) { throw 'The upgraded app showed no window within 45 s.' }
+        $null = $proc.CloseMainWindow()
+        if (-not $proc.WaitForExit(30000)) { $proc | Stop-Process -Force; throw 'The upgraded app did not exit within 30 s of closing its window.' }
+        Start-Sleep -Seconds 3
+        Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($dir, [StringComparison]::OrdinalIgnoreCase) } | Stop-Process -Force
+        Write-Host "Upgrade from $oldVersion to $newVersion OK: in place, relaunched, ran 15 s with a window, closed cleanly."
+
+        $code = Invoke-Setup (Join-Path $dir 'unins000.exe') '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART'
+        if ($code -ne 0) { throw "Uninstall failed with exit code $code." }
     - name: Archive installer
       uses: actions/upload-artifact@v7
       with:
