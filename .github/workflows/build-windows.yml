@@ -176,7 +176,7 @@ jobs:
         fi
       shell: bash
     - name: Bundle VC runtime DLLs
-      # Takes the runtime DLLs and vc_redist installer from the redist that
+      # Takes the runtime DLLs from the redist that
       # matches the toolset the Build step compiles with (vcvars uses the
       # VS default toolset), not the first MSVC folder found: the runner has
       # several, and an older runtime than the compiler's can crash the app.
@@ -202,19 +202,17 @@ jobs:
         }
         Write-Host "Runtime DLLs from $($crt[0].FullName)"
         Copy-Item (Join-Path $crt[0].FullName '*.dll') deps/vcruntime/
-        # The matching VCRedist installer for the optional system-wide install.
-        # It ships with Visual Studio; still require a valid Microsoft
-        # Authenticode signature before bundling it.
-        Copy-Item -LiteralPath (Join-Path $redistDir "vc_redist.$arch.exe") -Destination "deps/vc_redist.$arch.exe"
-        $sig = Get-AuthenticodeSignature "deps/vc_redist.$arch.exe"
-        if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch '(^|, )O=Microsoft Corporation(,|$)') {
-            throw "vc_redist.$arch.exe signature check failed: $($sig.Status) $($sig.SignerCertificate.Subject)"
+        # Microsoft's runtime DLLs must be validly signed, and at least as new
+        # as the compiler: compare major.minor, e.g. 14.52.
+        foreach ($dll in Get-ChildItem deps/vcruntime -Filter *.dll) {
+            $sig = Get-AuthenticodeSignature $dll.FullName
+            if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch '(^|, )O=Microsoft Corporation(,|$)') {
+                throw "$($dll.Name) signature check failed: $($sig.Status) $($sig.SignerCertificate.Subject)"
+            }
         }
-        # The bundled runtime (and the installer that would replace it) must
-        # be at least as new as the compiler: compare major.minor, e.g. 14.52.
         $t = $toolsVersion.Split('.')
         $minimum = [version]"$($t[0]).$($t[1])"
-        foreach ($file in @('deps/vcruntime/vcruntime140.dll', "deps/vc_redist.$arch.exe")) {
+        foreach ($file in @('deps/vcruntime/vcruntime140.dll')) {
             $info = (Get-Item -LiteralPath $file).VersionInfo
             $have = [version]"$($info.FileMajorPart).$($info.FileMinorPart)"
             Write-Host "$file $($info.FileVersion)"
@@ -222,7 +220,6 @@ jobs:
                 throw "$file is version $($info.FileVersion), older than the MSVC $toolsVersion toolset"
             }
         }
-        Write-Host "vc_redist.$arch.exe signed by $($sig.SignerCertificate.Subject)"
       shell: powershell
     - name: Build
       env:
@@ -301,6 +298,8 @@ jobs:
             'Qt6QuickControls2Material.dll'
             'generic/qtuiotouchplugin.dll'
             'translations/qt_en.qm'
+            'resources/qtwebengine_devtools_resources.pak'
+            'vc_redist.x64.exe'
           )
           foreach ($path in $unwanted) {
             if ($null -ne $archive.GetEntry($path)) {
@@ -352,8 +351,9 @@ jobs:
           'qml\QtQuick\Controls\Material\qmldir'
           'translations\qt_en.qm'
           'generic\qtuiotouchplugin.dll'
+          'resources\qtwebengine_devtools_resources.pak'
         )
-        foreach ($rel in $leftovers) {
+        foreach ($rel in $leftovers + @('msvcp140_2.dll')) {
           $path = Join-Path $dir $rel
           New-Item -ItemType Directory -Force -Path (Split-Path $path) | Out-Null
           Set-Content -Path $path -Value 'left over'
@@ -371,10 +371,22 @@ jobs:
         foreach ($rel in $leftovers) {
           if (Test-Path (Join-Path $dir $rel)) { throw "The upgrade left $rel behind." }
         }
-        foreach ($rel in @('qml\QtQuick\Controls\qmldir', 'translations\qtwebengine_locales\en-US.pak', 'Qt6QuickControls2.dll')) {
+        foreach ($rel in @('qml\QtQuick\Controls\qmldir', 'translations\qtwebengine_locales\en-US.pak', 'Qt6QuickControls2.dll', 'resources\qtwebengine_resources.pak')) {
           if (-not (Test-Path (Join-Path $dir $rel))) { throw "The upgrade removed $rel, which the app needs." }
         }
         Write-Host 'Old leftover files removed, needed files kept.'
+        # Which VC++ runtime the installer chose (the bundled DLLs when Windows
+        # has none at least as new). msvcp140_2.dll was planted as a broken
+        # copy: with the system runtime it must be gone, with the bundled one
+        # replaced by the real DLL. Either way the start-up test below would
+        # fail if the broken copy were loaded.
+        Select-String -Path $log -Pattern 'VC\+\+ runtime' | ForEach-Object { Write-Host $_.Line }
+        $vcdll = Join-Path $dir 'msvcp140_2.dll'
+        if (Select-String -Path $log -Pattern 'Using the system VC\+\+ runtime' -Quiet) {
+          if (Test-Path $vcdll) { throw 'The upgrade left an app-local msvcp140_2.dll in front of the system runtime.' }
+        } elseif (-not (Test-Path $vcdll) -or (Get-Item $vcdll).Length -lt 1024) {
+          throw 'The upgrade did not install the bundled msvcp140_2.dll.'
+        }
 
         # Start-up smoke test on the packaged app: it must keep running, show
         # its window, and exit by itself (helpers included) when the window

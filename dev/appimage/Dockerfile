@@ -134,6 +134,13 @@ RUN find /AppDir/usr/lib -mindepth 2 \( -name '*.so' -o -name '*.so.*' \) | whil
         if [ ! -e "/AppDir/usr/lib/$base" ]; then cp -L "$lib" "/AppDir/usr/lib/$base" ; fi ; \
     done
 
+# Remove what the app never uses (Mesa's LLVM stack, Qt's build tools, Qt's
+# translations, DevTools, other programs' files): about 400 MiB unpacked,
+# 127 MB off the AppImage. The script fails the build if a remaining program
+# or library still needs something it removed; see trim-appdir.sh.
+COPY dev/appimage/trim-appdir.sh /tmp/trim-appdir.sh
+RUN bash /tmp/trim-appdir.sh /AppDir
+
 # Fix absolute-path DT_NEEDED entries (e.g. /usr/lib/libmujs.so).
 # Some Arch packages embed full paths instead of bare sonames. The dynamic
 # linker follows these literally — even with --library-path — so they must

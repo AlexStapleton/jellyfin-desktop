@@ -60,6 +60,7 @@ SetupIconFile=@PROJECT_SOURCE_DIR@/bundle/win/jellyfin.ico
 UninstallDisplayIcon={app}\{#MyAppExeName}
 Compression=@INNO_COMPRESSION@
 SolidCompression=yes
+@INNO_LZMA_SETTINGS@
 WizardStyle=modern
 WizardImageFile=@PROJECT_SOURCE_DIR@/bundle/win/wizard-image.png
 WizardSmallImageFile=@PROJECT_SOURCE_DIR@/bundle/win/wizard-small-image.png
@@ -108,22 +109,34 @@ Type: files; Name: "{app}\translations\qt_*.qm"
 Type: filesandordirs; Name: "{app}\qmltooling"
 Type: filesandordirs; Name: "{app}\generic"
 Type: files; Name: "{app}\position\qtposition_nmea.dll"
+Type: files; Name: "{app}\resources\qtwebengine_devtools_resources.pak"
+; VC++ runtime DLLs an earlier install put in the app folder, when this one
+; uses the system's runtime instead. Windows loads DLLs from the app folder
+; first, so older copies left there would replace the newer system runtime.
+Type: files; Name: "{app}\vcruntime140.dll"; Check: UsesSystemRuntime
+Type: files; Name: "{app}\vcruntime140_1.dll"; Check: UsesSystemRuntime
+Type: files; Name: "{app}\msvcp140.dll"; Check: UsesSystemRuntime
+Type: files; Name: "{app}\msvcp140_1.dll"; Check: UsesSystemRuntime
+Type: files; Name: "{app}\msvcp140_2.dll"; Check: UsesSystemRuntime
+Type: files; Name: "{app}\msvcp140_atomic_wait.dll"; Check: UsesSystemRuntime
+Type: files; Name: "{app}\msvcp140_codecvt_ids.dll"; Check: UsesSystemRuntime
+Type: files; Name: "{app}\concrt140.dll"; Check: UsesSystemRuntime
+Type: files; Name: "{app}\vccorlib140.dll"; Check: UsesSystemRuntime
 
 [Files]
 ; Main application files (exclude redist folder - handled separately)
-Source: "{#DeployPath}/*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs; Excludes: "redist,redist/*,vc_redist.x64.exe"
-; Bundled VC runtime DLLs - only copied if needed (see Code section)
+Source: "{#DeployPath}/*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs; Excludes: "redist,redist/*"
+; The VC++ runtime DLLs go into the app folder when Windows has no runtime at
+; least as new as them (Microsoft's "app-local" deployment). Microsoft's
+; vc_redist installer is no longer bundled: it added about 25 MB and only ran
+; when an administrator agreed to a prompt.
 Source: "{#DeployPath}/redist/*.dll"; DestDir: "{app}"; Flags: ignoreversion; Check: NeedsBundledRuntime
-; Bundled VCRedist installer - extracted to temp for potential system-wide install
-Source: "{#DeployPath}/vc_redist.x64.exe"; DestDir: "{tmp}"; Flags: ignoreversion deleteafterinstall; Check: ShouldExtractVCRedist
 
 [Icons]
 Name: "{autoprograms}\Jellyfin Desktop"; Filename: "{app}\{#MyAppExeName}"; Comment: "Jellyfin desktop client"; WorkingDir: "{app}"
 Name: "{autodesktop}\Jellyfin Desktop"; Filename: "{app}\{#MyAppExeName}"; Comment: "Jellyfin desktop client"; WorkingDir: "{app}"; Tasks: desktopicon
 
 [Run]
-; Install VCRedist if downloaded
-Filename: "{tmp}\vc_redist.x64.exe"; Parameters: "/install /passive /norestart"; StatusMsg: "Installing Visual C++ Redistributable..."; Flags: waituntilterminated; Check: ShouldInstallVCRedist
 ; Launch app after install
 Filename: "{app}\{#MyAppExeName}"; Description: "Launch Jellyfin Desktop"; Flags: nowait postinstall skipifsilent
 ; The app's own updater runs the installer with /SILENT /RELAUNCH=1 and quits:
@@ -134,8 +147,6 @@ Filename: "{app}\{#MyAppExeName}"; Flags: nowait runasoriginaluser; Check: Shoul
 [Code]
 var
   RemoveUserData: Boolean;
-  VCRedistNeeded: Boolean;
-  InstallVCRedist: Boolean;
   UseBundledRuntime: Boolean;
 
 const
@@ -183,20 +194,13 @@ end;
 
 function NeedsBundledRuntime: Boolean;
 begin
-  // Use bundled DLLs if: system doesn't have VCRedist AND (user install OR user declined VCRedist install)
+  // The bundled DLLs, when Windows has no runtime at least as new as them.
   Result := UseBundledRuntime;
 end;
 
-function ShouldExtractVCRedist: Boolean;
+function UsesSystemRuntime: Boolean;
 begin
-  // Extract bundled VCRedist to temp if: admin install AND system missing VCRedist AND user wants to install it
-  Result := InstallVCRedist;
-end;
-
-function ShouldInstallVCRedist: Boolean;
-begin
-  // Run VCRedist installer if user chose to install it
-  Result := InstallVCRedist;
+  Result := not UseBundledRuntime;
 end;
 
 // True when the app's updater started this installer (see Updater::installerArguments).
@@ -208,50 +212,11 @@ end;
 function InitializeSetup(): Boolean;
 begin
   Result := True;
-  VCRedistNeeded := not HasSystemVCRuntime;
-  InstallVCRedist := False;
-  UseBundledRuntime := False;
-end;
-
-function PrepareToInstall(var NeedsRestart: Boolean): String;
-begin
-  Result := '';
-  NeedsRestart := False;
-
-  if not VCRedistNeeded then
-  begin
-    Log('VCRedist already installed on system');
-    Exit;
-  end;
-
-  // Check if running as admin
-  if IsAdmin then
-  begin
-    // Offer to install VCRedist system-wide. In a silent upgrade started by
-    // the app's updater (/SUPPRESSMSGBOXES) the answer is No: the bundled
-    // runtime libraries are used and nothing system-wide changes unasked.
-    if SuppressibleMsgBox('Visual C++ Redistributable is not installed or is older than this app needs.' + #13#10 + #13#10 +
-              'Would you like to install it system-wide?' + #13#10 +
-              '(Recommended - receives security updates via Windows Update)' + #13#10 + #13#10 +
-              'If you choose No, bundled runtime libraries will be used instead.',
-              mbConfirmation, MB_YESNO, IDNO) = IDYES then
-    begin
-      InstallVCRedist := True;
-      Log('Will install VCRedist system-wide');
-    end
-    else
-    begin
-      // User declined, use bundled
-      Log('User declined VCRedist install, using bundled runtime');
-      UseBundledRuntime := True;
-    end;
-  end
+  UseBundledRuntime := not HasSystemVCRuntime;
+  if UseBundledRuntime then
+    Log('Using the bundled VC++ runtime')
   else
-  begin
-    // Non-admin install, use bundled
-    Log('Non-admin install, using bundled runtime');
-    UseBundledRuntime := True;
-  end;
+    Log('Using the system VC++ runtime');
 end;
 
 // Note: AVX2 detection for libmpv is now handled at app runtime via delay-load

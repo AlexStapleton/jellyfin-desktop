@@ -20,6 +20,17 @@ message(STATUS "Found Inno Setup: ${ISCC}")
 # minutes; release builds keep the default.
 set(INNO_COMPRESSION "lzma2/ultra64" CACHE STRING "Inno Setup Compression setting for the installer")
 
+# For release compression, a 256 MB dictionary: the two libmpv builds (about
+# 125 MB each, side by side in the solid stream) are mostly the same code, and a
+# 64 MB window is too small to reach from one to the other. Measured with xz:
+# 68.5 MB for both at 64 MB, 51.9 MB at 256 MB. Compressing needs about 3 GB of
+# memory, so in a separate 64-bit process; installing needs about 256 MB.
+if(INNO_COMPRESSION MATCHES "ultra")
+  set(INNO_LZMA_SETTINGS "LZMADictionarySize=262144\nLZMAUseSeparateProcess=yes")
+else()
+  set(INNO_LZMA_SETTINGS "")
+endif()
+
 # Configure the Inno Setup script with version and paths
 configure_file(
   ${PROJECT_SOURCE_DIR}/bundle/win/JellyfinDesktop.iss.in

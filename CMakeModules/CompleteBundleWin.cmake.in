@@ -54,6 +54,11 @@ foreach(style Imagine Material Universal)
   endif()
 endforeach()
 
+# Chromium's DevTools front-end (about 10 MB). It is only served by the app's own
+# debugging port (--remote-debugging-port); chrome://inspect in Chrome or Edge
+# uses the browser's own copy, which is how dev/README.md describes debugging.
+file(REMOVE "${CMAKE_INSTALL_PREFIX}/resources/qtwebengine_devtools_resources.pak")
+
 # QML type descriptions are only read by tooling (qmllint, Qt Creator).
 file(GLOB_RECURSE QMLTYPES_FILES "${CMAKE_INSTALL_PREFIX}/qml/*.qmltypes")
 if(QMLTYPES_FILES)
@@ -111,7 +116,6 @@ if(NOT EXISTS "${WIN_DEPS_DIR}/vcruntime" AND EXISTS "@PROJECT_SOURCE_DIR@/dev/w
   set(WIN_DEPS_DIR "@PROJECT_SOURCE_DIR@/dev/windows/deps")
 endif()
 set(VCRUNTIME_DIR "${WIN_DEPS_DIR}/vcruntime")
-set(VCREDIST_EXE "${WIN_DEPS_DIR}/vc_redist.x64.exe")
 
 # Only the runtime DLLs something in the package imports. The redist folder
 # also has concrt140, vccorlib140, msvcp140_atomic_wait and msvcp140_codecvt_ids,
@@ -119,7 +123,7 @@ set(VCREDIST_EXE "${WIN_DEPS_DIR}/vc_redist.x64.exe")
 # needed) and the portable ZIP (redist\ -> root) both take this set.
 set(VC_RUNTIME_DLLS vcruntime140.dll vcruntime140_1.dll msvcp140.dll msvcp140_1.dll msvcp140_2.dll)
 
-if(EXISTS "${VCRUNTIME_DIR}" AND EXISTS "${VCREDIST_EXE}")
+if(EXISTS "${VCRUNTIME_DIR}")
   # Copy runtime DLLs to redist subfolder
   file(REMOVE_RECURSE "${CMAKE_INSTALL_PREFIX}/redist")
   file(MAKE_DIRECTORY "${CMAKE_INSTALL_PREFIX}/redist")
@@ -130,10 +134,6 @@ if(EXISTS "${VCRUNTIME_DIR}" AND EXISTS "${VCREDIST_EXE}")
     file(INSTALL "${VCRUNTIME_DIR}/${dll_name}" DESTINATION "${CMAKE_INSTALL_PREFIX}/redist")
     message(STATUS "Bundled runtime: ${dll_name}")
   endforeach()
-
-  # Copy VCRedist installer for bundling
-  file(INSTALL "${VCREDIST_EXE}" DESTINATION "${CMAKE_INSTALL_PREFIX}")
-  message(STATUS "Bundled VCRedist installer: vc_redist.x64.exe")
 else()
   message(WARNING "VCRuntime DLLs not found in ${WIN_DEPS_DIR}. Run dev/windows/setup.bat first.")
 endif()
