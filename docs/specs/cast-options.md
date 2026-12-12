@@ -377,8 +377,8 @@ check: the `h264_nvenc` test as `jellyfin`, then casting 1917.
 frames at 4.9× with no CUDA error. Casting 1917 again started a conversion
 that ran to the end of the film (1:58:57, 171,176 frames at 274 fps, 11.4×
 real time, fMP4 pieces); before the fix the same conversion stopped after
-29 ms. Whether the TV showed it correctly (1080p, SDR colours) is for the
-owner to confirm.
+29 ms. The owner confirmed 1917 played fine on Loft TV. **The 4K/HDR
+problem is solved on the server; Desktop needed no change.**
 
 **Loft TV is a Chromecast Ultra** (model NC2-6A5-D, per the model table in
 Wikipedia's Chromecast article). Google lists it as playing H.264 up to level
