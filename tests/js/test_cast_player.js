@@ -300,6 +300,36 @@ const checks = {
         assert.strictEqual(playNows(e).length, 0);
     },
 
+    // Playing in Desktop, then switched to the TV: Jellyfin Web's video OSD
+    // stays open and draws its timeline from this player. On 'playbackstart'
+    // it reads the state (PlaybackRate included, for "Ends at"); on
+    // 'timeupdate' it calls playbackManager.duration, currentTime,
+    // playbackStartTime and getPlaybackRate, which call the player's own
+    // methods for a remote player. Without playbackStartTime() every update
+    // threw and the timeline stayed at 0 with "Ends at Invalid Date".
+    async videoOsdTimeline() {
+        const e = await playing();
+        const endsAt = (runTime, position, rate) =>
+            new Date(Date.now() + (1 / rate) * ((runTime - position) / 10000));
+        const start = e.events.find((x) => x.name === 'playbackstart').state;
+        const startRate = start.PlayState.PlaybackRate;
+        assert(Number.isFinite(endsAt(start.NowPlayingItem.RunTimeTicks, start.PlayState.PositionTicks, startRate)
+            .getTime()), 'Ends at from the playbackstart state is a date (PlaybackRate ' + startRate + ')');
+
+        e.receive('playbackprogress', report(Minions, 90 * Second));
+        const p = e.player;
+        // playbackManager's remote-player paths, as in Jellyfin Web.
+        const duration = p.duration();
+        const position = p.currentTime() * 10000;
+        assert.strictEqual(typeof p.playbackStartTime, 'function', 'playbackStartTime()');
+        p.playbackStartTime();
+        const rate = p.getPlaybackRate ? p.getPlaybackRate() : null;
+        assert.strictEqual(duration, Minions.RunTimeTicks);
+        assert.strictEqual(position, 90 * Second);
+        assert.strictEqual(rate, 1);
+        assert(Number.isFinite(endsAt(duration, position, rate).getTime()), 'Ends at is a date');
+    },
+
     // An older Jellyfin Web without confirm(): no question, no error.
     async noConfirmAvailable() {
         const e = await playing({ noConfirm: true });

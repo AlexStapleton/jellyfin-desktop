@@ -737,6 +737,13 @@ class desktopCastPlayer {
         data = data || this.lastPlayerData;
         this.lastPlayerData = data;
 
+        // The receiver reports no playback rate; the TV always plays at
+        // normal speed. Jellyfin Web's video OSD computes "Ends at" from it
+        // and printed "Invalid Date" without it.
+        if (data?.PlayState && data.PlayState.PlaybackRate == null) {
+            data.PlayState.PlaybackRate = 1;
+        }
+
         this._applyItemDetails(data);
         normalizeImages(data);
 
@@ -956,6 +963,12 @@ class desktopCastPlayer {
     paused() { return this._playState().IsPaused; }
     isMuted() { return this._playState().IsMuted; }
     duration() { return this._nowPlaying().RunTimeTicks; }
+
+    // Jellyfin Web's video OSD calls these on every time update when it stays
+    // open after playback moved from Desktop to the TV; without them each
+    // update threw and the timeline stopped.
+    playbackStartTime() { return this._playState().PlaybackStartTimeTicks ?? null; }
+    getPlaybackRate() { return this._playState().PlaybackRate ?? 1; }
 
     getVolume() {
         const level = this._playState().VolumeLevel;

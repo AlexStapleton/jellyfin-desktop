@@ -6,7 +6,7 @@ Jellyfin Desktop NEXT from the [AlexStapleton/jellyfin-desktop](https://github.c
 
 ## Changes
 
-- None yet.
+- Casting: when playback is moved from Desktop to a TV with the cast button in the player, the player's timeline now follows the TV and "Ends at" shows a time. Before, the timeline stayed at 0 and "Ends at" read "Invalid Date", although the TV played and the controls worked. The Cast player was missing a function Jellyfin Web calls on every time update for a remote player (`playbackStartTime`), so each update failed, and the TV's state had no playback rate.
 
 ## Known issues
 
