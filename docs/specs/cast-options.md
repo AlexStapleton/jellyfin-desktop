@@ -333,6 +333,19 @@ service's device settings. Workaround until fixed: set hardware acceleration
 to **None** in the server's Playback → Transcoding settings (conversion on the
 CPU; 4K HDR tone mapping may be too slow for real time).
 
+**Hardware (2026-12-12).** The server (Ubuntu 24.04 packages) has an NVIDIA
+GeForce GTX 1060 6GB (GP106, Pascal) and the CPU's Intel UHD Graphics 630.
+`nvidia-smi` is not installed, `/proc/driver/nvidia/version` does not exist
+and no `nvidia` module is loaded: **the NVIDIA driver is not installed at
+all**, while Jellyfin is set to NVENC. Two ways to fix it:
+
+- Install the NVIDIA driver, **series 580**: the last one that supports Pascal
+  cards (per NVIDIA's announcement as remembered, not checked here). Ubuntu
+  also offers 595, which would not drive this card. Needs a reboot, and key
+  enrolment if Secure Boot is on.
+- Or use the Intel UHD 630 (QSV/VAAPI in Jellyfin): no driver install, the
+  `jellyfin` user needs access to `/dev/dri/renderD*` (the `render` group).
+
 **Loft TV is a Chromecast Ultra** (model NC2-6A5-D, per the model table in
 Wikipedia's Chromecast article). Google lists it as playing H.264 up to level
 4.2 at 1080p/60, HEVC Main and Main10 up to level 5.1 at 4K/60, VP9 profiles
