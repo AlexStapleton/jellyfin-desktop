@@ -1,21 +1,22 @@
 <!DOCTYPE html>
-<html>
+<html lang="en">
 <head>
     <meta charset="utf-8">
     <title>Jellyfin</title>
     <link rel="stylesheet" href="find-webclient.css">
 </head>
 <body>
-    <div id="container">
-        <img class="logo" src="logo.png">
+    <main id="container">
+        <img class="logo" src="logo.png" alt="Jellyfin">
         <form id="connect-form">
-            <h1 id="title"></h1>
-            <div id="spinner"></div>
-            <input type="text" id="address" autofocus>
-            <div id="status"></div>
+            <label id="title" for="address"></label>
+            <div id="spinner" aria-hidden="true"></div>
+            <input type="text" id="address" autofocus autocomplete="url" spellcheck="false" aria-describedby="status">
+            <div id="status" role="status" aria-live="polite"></div>
             <button id="connect-button" type="submit"></button>
         </form>
-    </div>
+    </main>
     <script src="find-webclient.lang.js"></script>
     <script src="find-webclient.js"></script>
+</body>
 </html>

@@ -26,6 +26,10 @@ async function tryConnect(server, attempt) {
 }
 
 let connectionAttempt = null;
+let slowConnectTimer = null;
+
+// After this long, say the app is still trying, so a slow server does not look frozen.
+const SlowConnectMs = 10000;
 
 const conStatus = document.getElementById('status');
 const address = document.getElementById('address');
@@ -41,6 +45,7 @@ const showStatus = (text, isError = false) => {
 
 const restoreForm = () => {
     connectionAttempt = null;
+    clearTimeout(slowConnectTimer);
     title.textContent = title.getAttribute('data-original-text') || 'Server Address';
     title.style.visibility = 'visible';
     address.classList.remove('connecting');
@@ -100,7 +105,15 @@ const startConnecting = async (server) => {
     button.style.visibility = 'visible';
     button.focus();
     document.addEventListener('keydown', cancelOnEscape);
-    showStatus('Connecting to ' + server + '…');
+    const connectingText = (window.connectingText || 'Connecting to') + ' ' + server + '…';
+    showStatus(connectingText);
+    clearTimeout(slowConnectTimer);
+    slowConnectTimer = setTimeout(() => {
+        if (connectionAttempt === attempt) {
+            showStatus(connectingText + '\nStill trying. The server may be slow to answer, '
+                       + 'or the address may be wrong.');
+        }
+    }, SlowConnectMs);
 
     const result = await tryConnect(server, attempt);
 
@@ -113,8 +126,10 @@ const startConnecting = async (server) => {
         return;
     }
 
+    // The address box shows the server again, so the message does not repeat it.
     restoreForm();
-    showStatus('Unable to connect to ' + server + (result.error ? '\n' + result.error : ''), true);
+    const failedText = window.connectFailedText || 'Unable to connect to the server.';
+    showStatus(failedText + (result.error ? '\n' + result.error : ''), true);
 };
 
 const cancelConnection = () => {
@@ -165,7 +180,6 @@ document.addEventListener('keydown', (e) => {
         return;
     }
 
-    const address = document.getElementById('address');
     if (e.key === 'Enter' && !connectionAttempt && !address.disabled && address.value.trim()) {
         e.preventDefault();
         startConnecting();
