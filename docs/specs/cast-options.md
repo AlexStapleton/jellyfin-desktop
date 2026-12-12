@@ -366,6 +366,13 @@ linux-headers-generic`, which also marks the driver as installed by hand so a
 later `autoremove` keeps it; then reboot and check with `nvidia-smi` and an
 `h264_nvenc` test as the `jellyfin` user.
 
+**Restored (2026-12-12).** After the reinstall and a reboot, `nvidia-smi`
+shows the GTX 1060 on driver 580.196.07 (CUDA 13.0), and
+`nvidia-driver-580-server` is marked as installed by hand. The card idled in
+P0 at 28 W with persistence mode off; starting `nvidia-persistenced` (a static
+unit on Ubuntu: `systemctl start`, not `enable`) let it drop to P8. Still to
+check: the `h264_nvenc` test as `jellyfin`, then casting 1917.
+
 **Loft TV is a Chromecast Ultra** (model NC2-6A5-D, per the model table in
 Wikipedia's Chromecast article). Google lists it as playing H.264 up to level
 4.2 at 1080p/60, HEVC Main and Main10 up to level 5.1 at 4K/60, VP9 profiles
