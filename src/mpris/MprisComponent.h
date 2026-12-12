@@ -105,6 +105,11 @@ private Q_SLOTS:
   void onAlbumArtUnavailable();
   void onPlayerItemLoaded(const QVariantMap& meta, QUrl baseUrl);
 
+private:
+  // Saves artwork to <cache>/mpris-art and returns its file:// URL, or an
+  // empty string if it cannot be saved.
+  static QString saveArtwork(const QByteArray& imageData, const QString& mimeType);
+
 Q_SIGNALS:
   void propertiesChanged(const QString& interface,
                          const QVariantMap& changedProperties,
@@ -147,8 +152,10 @@ private:
 
   bool m_isNavigating;
 
-  QString m_currentArtDataUri;
-  // Item the artwork request (and m_currentArtDataUri) belongs to, from the
+  // file:// URL of the current item's artwork in the cache (see
+  // artworkUrl()), or a data: URI if the file could not be written.
+  QString m_currentArtUrl;
+  // Item the artwork request (and m_currentArtUrl) belongs to, from the
   // player's onMetaData, which is emitted just before artwork is requested.
   QString m_artItemId;
   // Item m_metadata describes, from the page's notifyMetadata.

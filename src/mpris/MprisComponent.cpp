@@ -7,6 +7,7 @@
 #include "system/SystemComponent.h"
 #include "settings/SettingsComponent.h"
 #include "core/Globals.h"
+#include "Paths.h"
 #include "core/ProfileManager.h"
 #include "ui/WindowManager.h"
 
@@ -16,6 +17,11 @@
 #include <QApplication>
 #include <QDebug>
 #include <QFileInfo>
+#include <QCryptographicHash>
+#include <QDir>
+#include <QHash>
+#include <QSaveFile>
+#include <QUrl>
 
 #define MPRIS_OBJECT_PATH "/org/mpris/MediaPlayer2"
 
@@ -484,7 +490,7 @@ void MprisComponent::notifyQueueChange(bool canNext, bool canPrevious)
       qDebug() << "MPRIS: Queue empty and stopped, clearing metadata";
       m_metadata.clear();
       m_currentTrackId.clear();
-      m_currentArtDataUri.clear();
+      m_currentArtUrl.clear();
       properties["Metadata"] = m_metadata;
     }
 
@@ -548,7 +554,7 @@ void MprisComponent::notifyPlaybackState(const QString& state)
       qDebug() << "MPRIS: Stopped without navigation, clearing metadata";
       m_metadata.clear();
       m_currentTrackId.clear();
-      m_currentArtDataUri.clear();
+      m_currentArtUrl.clear();
     }
     else
     {
@@ -675,7 +681,7 @@ void MprisComponent::onPlayerFinished()
   m_currentTrackId.clear();
   m_canGoNext = false;
   m_canGoPrevious = false;
-  m_currentArtDataUri.clear();
+  m_currentArtUrl.clear();
 
   QVariantMap properties;
   properties["Metadata"] = m_metadata;
@@ -697,7 +703,7 @@ void MprisComponent::onPlayerStateChanged(PlayerComponent::State newState, Playe
       qDebug() << "MPRIS: Finished with no next item, clearing metadata";
       m_metadata.clear();
       m_currentTrackId.clear();
-      m_currentArtDataUri.clear();
+      m_currentArtUrl.clear();
 
       QVariantMap properties;
       properties["Metadata"] = m_metadata;
@@ -717,7 +723,7 @@ void MprisComponent::onPlayerStateChanged(PlayerComponent::State newState, Playe
       m_currentTrackId.clear();
       m_canGoNext = false;
       m_canGoPrevious = false;
-      m_currentArtDataUri.clear();
+      m_currentArtUrl.clear();
 
       QVariantMap properties;
       properties["Metadata"] = m_metadata;
@@ -737,7 +743,7 @@ void MprisComponent::onPlayerStateChanged(PlayerComponent::State newState, Playe
     qDebug() << "MPRIS: Clearing metadata due to error state";
     m_metadata.clear();
     m_currentTrackId.clear();
-    m_currentArtDataUri.clear();
+    m_currentArtUrl.clear();
 
     QVariantMap properties;
     properties["Metadata"] = m_metadata;
@@ -912,8 +918,8 @@ void MprisComponent::updateMetadata(const QVariantMap& jellyfinMeta)
 
   // Artwork arrives asynchronously via onAlbumArtReady. Use what is already
   // downloaded only if it is this item's.
-  if (!m_currentArtDataUri.isEmpty() && m_artItemId == itemId)
-    mprisMeta["mpris:artUrl"] = m_currentArtDataUri;
+  if (!m_currentArtUrl.isEmpty() && m_artItemId == itemId)
+    mprisMeta["mpris:artUrl"] = m_currentArtUrl;
 
   mprisMeta["mpris:length"] = QVariant::fromValue(m_duration);
 
@@ -993,19 +999,56 @@ QString MprisComponent::generateTrackId() const
   return QString("/org/mpris/MediaPlayer2/Track/%1").arg(++trackCounter);
 }
 
+QString MprisComponent::saveArtwork(const QByteArray& imageData, const QString& mimeType)
+{
+  // Media controls read the image from a file. A data: URI put the whole
+  // image (often hundreds of KB) into every Metadata change on D-Bus, and
+  // not every desktop shows those. The name is the image's hash: a new image
+  // gets a new URL, so shells that cache by URL show it. Only the current
+  // image is kept.
+  static const QHash<QString, QString> extensions{
+    {"image/jpeg", "jpg"}, {"image/png", "png"}, {"image/webp", "webp"}, {"image/gif", "gif"}};
+  const QString dirPath = Paths::globalCacheDir("mpris-art");
+  QDir dir(dirPath);
+  if (!dir.mkpath("."))
+    return QString();
+
+  const QString name = QString::fromLatin1(QCryptographicHash::hash(imageData, QCryptographicHash::Sha1).toHex()) +
+                       "." + extensions.value(mimeType.toLower(), "img");
+  const QString path = dir.filePath(name);
+  if (!QFileInfo::exists(path))
+  {
+    QSaveFile file(path);
+    if (!file.open(QIODevice::WriteOnly) || file.write(imageData) != imageData.size() || !file.commit())
+    {
+      qWarning() << "MPRIS: could not save artwork to" << path;
+      return QString();
+    }
+  }
+  for (const QString& old : dir.entryList(QDir::Files))
+  {
+    if (old != name)
+      dir.remove(old);
+  }
+  return QUrl::fromLocalFile(path).toString();
+}
+
 void MprisComponent::onAlbumArtReady(const QByteArray& imageData, const QString& mimeType)
 {
-  // Create data URI from the downloaded image
-  QString dataUri = QString("data:%1;base64,%2")
-                      .arg(mimeType)
-                      .arg(QString::fromLatin1(imageData.toBase64()));
+  QString artUrl = saveArtwork(imageData, mimeType);
+  if (artUrl.isEmpty())
+  {
+    artUrl = QString("data:%1;base64,%2")
+               .arg(mimeType)
+               .arg(QString::fromLatin1(imageData.toBase64()));
+  }
 
-  m_currentArtDataUri = dataUri;
+  m_currentArtUrl = artUrl;
 
   // Only attach it if the metadata shown is for the item the artwork is for.
   if (!m_metadata.isEmpty() && m_metadataItemId == m_artItemId)
   {
-    m_metadata["mpris:artUrl"] = dataUri;
+    m_metadata["mpris:artUrl"] = artUrl;
     emitPropertyChange("org.mpris.MediaPlayer2.Player", "Metadata", m_metadata);
   }
 }
@@ -1013,7 +1056,7 @@ void MprisComponent::onAlbumArtReady(const QByteArray& imageData, const QString&
 void MprisComponent::onAlbumArtUnavailable()
 {
   // The current item has no artwork: don't keep showing the previous item's.
-  m_currentArtDataUri.clear();
+  m_currentArtUrl.clear();
   if (m_metadata.remove("mpris:artUrl") > 0)
     emitPropertyChange("org.mpris.MediaPlayer2.Player", "Metadata", m_metadata);
 }
@@ -1026,7 +1069,7 @@ void MprisComponent::onPlayerItemLoaded(const QVariantMap& meta, QUrl)
   if (itemId != m_artItemId)
   {
     m_artItemId = itemId;
-    m_currentArtDataUri.clear();
+    m_currentArtUrl.clear();
     // mpv reports the new length after this (notifyDurationChange), and the
     // page's metadata may carry it too; the old one must not be kept.
     m_duration = 0;

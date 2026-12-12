@@ -48,14 +48,34 @@ private:
   }
 
   QString artUrl() { return mpris().metadata().value("mpris:artUrl").toString(); }
+
+  // The artwork shown is a file in the cache holding exactly these bytes.
+  bool artIs(const QByteArray& bytes)
+  {
+    const QUrl url(artUrl());
+    if (!url.isLocalFile() || !url.toLocalFile().startsWith(m_cacheDir.path()))
+    {
+      qWarning() << "artUrl is not a file in the test cache:" << artUrl().left(80);
+      return false;
+    }
+    QFile file(url.toLocalFile());
+    return file.open(QIODevice::ReadOnly) && file.readAll() == bytes;
+  }
+
+  QTemporaryDir m_cacheDir;
   qint64 length() { return mpris().metadata().value("mpris:length").toLongLong(); }
 
 private slots:
+  // Artwork files go to a temporary cache, not the user's.
+  void initTestCase() { QVERIFY(m_cacheDir.isValid()); Paths::setCacheDir(m_cacheDir.path()); }
+  void cleanupTestCase() { Paths::setCacheDir(QString()); }
   void testArtworkFollowsItem();
   void testMetadataBeforeLoad();
   void testLengthDoesNotCarryOver();
   void testRateStaysInRange();
   void testArtworkDownloadDoesNotOutliveItem();
+  void testArtworkFileReplacesOld();
+  void testArtworkFallsBackToDataUri();
 };
 
 void TestMpris::testArtworkFollowsItem()
@@ -63,7 +83,7 @@ void TestMpris::testArtworkFollowsItem()
   playerLoads("A");
   pageSends("A");
   artworkArrives("art-A");
-  QVERIFY(artUrl().endsWith(QString::fromLatin1(QByteArray("art-A").toBase64())));
+  QVERIFY(artIs("art-A"));
 
   // Next item: the old artwork goes as soon as the player loads it...
   playerLoads("B");
@@ -78,7 +98,7 @@ void TestMpris::testArtworkFollowsItem()
 
   // Artwork for the new item is shown.
   artworkArrives("art-B");
-  QVERIFY(artUrl().endsWith(QString::fromLatin1(QByteArray("art-B").toBase64())));
+  QVERIFY(artIs("art-B"));
 }
 
 void TestMpris::testMetadataBeforeLoad()
@@ -88,11 +108,11 @@ void TestMpris::testMetadataBeforeLoad()
   QVERIFY(artUrl().isEmpty());
   playerLoads("C");
   artworkArrives("art-C");
-  QVERIFY(artUrl().endsWith(QString::fromLatin1(QByteArray("art-C").toBase64())));
+  QVERIFY(artIs("art-C"));
 
   // Metadata sent again for the same item keeps its artwork.
   pageSends("C");
-  QVERIFY(artUrl().endsWith(QString::fromLatin1(QByteArray("art-C").toBase64())));
+  QVERIFY(artIs("art-C"));
 }
 
 void TestMpris::testLengthDoesNotCarryOver()
@@ -124,11 +144,6 @@ void TestMpris::testRateStaysInRange()
 
 void TestMpris::testArtworkDownloadDoesNotOutliveItem()
 {
-  // The provider keeps a disk cache: keep it out of the user's cache directory.
-  QTemporaryDir cacheDir;
-  QVERIFY(cacheDir.isValid());
-  Paths::setCacheDir(cacheDir.path());
-
   // A server that holds the artwork response until told to send it.
   QTcpServer server;
   QVERIFY(server.listen(QHostAddress::LocalHost));
@@ -160,8 +175,51 @@ void TestMpris::testArtworkDownloadDoesNotOutliveItem()
   QTest::qWait(300);
   QCOMPARE(ready.count(), 0);
   QCOMPARE(unavailable.count(), 1);
+}
 
-  Paths::setCacheDir(QString());
+void TestMpris::testArtworkFileReplacesOld()
+{
+  // One file per image, named by its hash, with the image's extension; the
+  // previous item's file is deleted once the next one is written.
+  const QDir artDir(m_cacheDir.filePath("mpris-art"));
+  playerLoads("F");
+  pageSends("F");
+  artworkArrives("art-F");
+  QVERIFY(artIs("art-F"));
+  QVERIFY(artUrl().endsWith(".png"));
+  const QString first = QUrl(artUrl()).toLocalFile();
+
+  playerLoads("G");
+  pageSends("G");
+  artworkArrives("art-G");
+  QVERIFY(artIs("art-G"));
+  QVERIFY(QUrl(artUrl()).toLocalFile() != first);
+  QVERIFY(!QFile::exists(first));
+  QCOMPARE(artDir.entryList(QDir::Files).size(), 1);
+
+  // The same image again keeps the same file and URL.
+  const QString url = artUrl();
+  playerLoads("H");
+  pageSends("H");
+  artworkArrives("art-G");
+  QCOMPARE(artUrl(), url);
+}
+
+void TestMpris::testArtworkFallsBackToDataUri()
+{
+  // If the artwork cannot be saved (here a file is in the folder's place),
+  // it is still shown, as a data: URI.
+  const QString artPath = m_cacheDir.filePath("mpris-art");
+  QDir(artPath).removeRecursively();
+  QFile blocker(artPath);
+  QVERIFY(blocker.open(QIODevice::WriteOnly));
+  blocker.close();
+
+  playerLoads("I");
+  pageSends("I");
+  artworkArrives("art-I");
+  QCOMPARE(artUrl(), QString("data:image/png;base64,") + QString::fromLatin1(QByteArray("art-I").toBase64()));
+  QFile::remove(artPath);
 }
 
 QTEST_GUILESS_MAIN(TestMpris)
