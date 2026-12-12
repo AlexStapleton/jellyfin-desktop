@@ -6,30 +6,22 @@ Use this file as a progress tracker. Check an item when its result is verified. 
 
 The [implementation specs](docs/specs/README.md) define task IDs, code entry points, prerequisites, and acceptance checks. Include the task ID when recording progress or opening a related PR.
 
-## Current state (2026-12-10)
+## Current state (2026-12-12)
 
-**Working branch:** fork `master` holds all fork work (last fast-forwarded on 2026-12-11). Start new work from it. It combines `codex/windows-combined` (packaging, bridge, artwork, connection retry, and mpvqt shutdown changes), `codex/cast-probe` (the standalone Cast probe), and upstream `master` at [`1539cc8`](https://github.com/jellyfin/jellyfin-desktop/commit/1539cc8). The upstream merge had no conflicts. The individual `codex/*` branches were merged in full and are being removed (2026-12-11); their last commits remain in `master`'s history.
+**Releases:** `v2.3.0` (2026-12-11) is the latest, a full release built from `05bf89e`. It has Chromecast casting from Desktop, the Windows taskbar integration, the fixes from two code reviews, and the **Client Settings → Updates** section with self-update on Windows. Release notes are in [docs/releases](docs/releases/).
 
-**Verified on the working branch:** Linux build with Qt 6.9.3 and the pinned mpvqt submodule, no compiler warnings, all five CTest targets (37 checks in `test_systemcomponent`, 27 in `test_cast`), and the connection screen rendering under Xvfb. Ubuntu 24.04's packaged Qt 6.4 cannot build the pinned mpvqt 1.2.1, so the cloud build installs Qt 6.9.3 with aqtinstall to match the Windows pin. Windows CI also runs on `claude/**` branches of the fork.
+**On `master`, not yet released:** the offer to resume a video when the TV stops it part-way (`4eebf06`), MPRIS artwork as a cached file, the Windows installer deleting files older versions left behind, and a start-up and clean-exit test of the packaged app in Windows CI.
 
-**Since the fork point, upstream added:** mpvqt 1.2.1 (upstream PR #1313, the same pin as the fork's shutdown candidate), cleaner signal disconnection in `mpvVideoPlayer.js`, Windows pointer-device reporting to the page, and a Qt ≥ 6.11 dropdown popup fix. None of these touch the fork's bridge changes. The WebEngine `ControlsDelegates` packaging fix is still fork-only.
+**Fixed outside the app:** 4K/HDR casting. The server's NVIDIA driver had been removed by `apt autoremove`, so every video conversion failed; see the progress log for 2026-12-12.
 
-**Chromecast in Desktop (`da94ad4`):** Desktop now has its own Cast sender. Receivers on the network appear in Jellyfin Web's **Play On** menu as `<TV name> - Chromecast`, and casting uses the official Jellyfin receiver, as Jellyfin Web in Chrome does. Verified on Linux with unit tests and an end-to-end run against a fake receiver and Jellyfin 12.4. The owner cast to Loft TV with release `v2.1.0-pre2-fork.1` on Windows; playback and Disconnect worked. [Design and validation](docs/specs/cast-options.md#native-sender-in-desktop-implemented)
+**Still open** (details in the sections below):
 
-**Next actions:**
-
-1. **CAST-3:** In a Windows build that includes `da94ad4`, open **Play On**, allow the firewall prompt, pick Den TV, and play the same movie. If the TV stays on **Ready to Cast**, that is the receiver-to-server problem the probe diagnoses; continue with step 2.
-2. **CAST-1:** Run the updated Cast probe on the Windows PC against Den TV. Its new receiver checks show whether the TV completed its first requests to Jellyfin, and whether the server address and certificate are usable by a receiver. See [section 5](#5-prove-desktop-to-chromecast-on-a-real-receiver).
-3. **WIN-2/WIN-3/SRV-2:** Test the working branch's Windows ZIP against Server 12.4 using the [portable check](docs/specs/01-windows.md#run-the-portable-windows-check) and the [compatibility matrix](#3-verify-server-compatibility).
-4. **SEC-2:** Implement the origin policy for the native bridge.
-
-## Start here
-
-1. **[WIN-1](docs/specs/01-windows.md#win-1--produce-a-reproducible-x64-test-artifact)** is the first implementation task. Build the current revision on a Windows runner using the existing workflow and record the run, exact commit, dependency pins, and retrievable `windows-x64-portable` archive. If hosted CI is unavailable, use the documented local Windows build and record the same details.
-2. **[SRV-1](docs/specs/03-server.md#srv-1--set-up-repeatable-fixtures)** and **[SEC-1](docs/specs/04-security.md#sec-1--document-the-bridge-contract)** can start while the Windows artifact is being built. Set up the server fixtures and inventory the native bridge.
-3. Once the ZIP is available, use it for **WIN-2/WIN-3** package checks, **GPU-1** on the same Radeon 780M PC and title, and **SRV-2** against Server 12.4. Use **CAST-1** when the Windows PC and receiver are available on the same network.
-
-The first milestone is a Windows build with recorded packaging, playback, and server compatibility results. Decide whether Cast belongs in the preview independently of the baseline. A deferred decision keeps Cast work open without holding the Windows build.
+1. **Films that stop part-way when cast** (Black Panther at about 6:20): stream checks on the server and a seek test on the TV. [cast-options.md](docs/specs/cast-options.md#playback-stops-part-way-through-a-film-open-2026-12-10)
+2. **Real-receiver checks:** seek, track changes, reconnect after network loss, account or server switch, the resume offer, and Den TV.
+3. **Windows checks by hand:** the server compatibility matrix (section 3), WebEngine tooltips and dialogs, and the first in-app self-update (possible from the release after 2.3.0).
+4. **Security:** binding the native bridge to the chosen server's origin, and per-server CA trust (section 4).
+5. **AppImage:** pin appimagetool's type2 runtime, which still comes from a moving tag.
+6. **Upstream issues to triage:** Windows shutdown and large-library memory use (section 6).
 
 ## Starting point
 
@@ -66,9 +58,11 @@ The first milestone is a Windows build with recorded packaging, playback, and se
 **GPU-1 baseline result:** The user reported successful playback with the official Windows x64 2.1.0-pre2 portable build on the Radeon 780M after the 1.12.0 crash. The playback overlay confirms active `d3d11va-copy` hardware decoding of H.264 at 1920×800 and 23.976 fps. The reported crash did not recur in this run. Keep this as a Windows regression case and leave GPU-2 inactive unless the crash recurs. A separate **Disabled** comparison on pre2 is still open.
 
 - [x] Replay the original title and close the integrated Windows build on the same Radeon PC. The user reported successful playback and clean exit.
-- [ ] Record the active decoder and compare **Copy** and **Disabled** if needed for further diagnosis.
-- [ ] Record the GPU driver, video codec and profile, subtitle format, server playback method, and client log around playback start.
-- [ ] If the fork crashes in **Copy** mode, keep **Disabled** as the local workaround and verify a targeted fix on the affected PC before considering a wider default change. If both modes work, keep the comparison in the Windows regression checklist.
+Only if the crash returns (it has not since `b920414`; status 2026-12-12):
+
+- Record the active decoder and compare **Copy** and **Disabled** if needed for further diagnosis.
+- Record the GPU driver, video codec and profile, subtitle format, server playback method, and client log around playback start.
+- If the fork crashes in **Copy** mode, keep **Disabled** as the local workaround and verify a targeted fix on the affected PC before considering a wider default change. If both modes work, keep the comparison in the Windows regression checklist.
 
 ## 3. Verify server compatibility
 
@@ -98,14 +92,14 @@ Run these checks with the packaged Windows client against Server **12.4**. Windo
 | SyncPlay pause, resume, and reconnect | Pending | Deferred |
 | Server 12 library collections, playlists, and language filters in the embedded Web UI | Pending | — |
 
-- [ ] Record any failure with the client and server versions, steps to reproduce, expected and actual behavior, and a link to the relevant Desktop, Web, or Server issue.
+For each check, record any failure with the client and server versions, steps to reproduce, expected and actual behavior, and a link to the relevant Desktop, Web, or Server issue.
 
 ## 4. Harden the web-to-native boundary
 
 - [x] Inventory the native methods required by the bundled connection screen, server Web client, settings, and mpv playback. [Bridge inventory and proposed capability policy](docs/specs/bridge-inventory.md)
-- [ ] Keep local script launching on the native input path and verify existing shortcuts still work.
-- [ ] Limit native bridge access to the bundled connection screen and selected server. Verify that unrelated pages cannot reach native controls and that sign-in, settings, and playback still work.
-- [ ] Review the mixed-content defaults and evaluate per-server CA trust. Verify standard HTTPS and private-CA connections with certificate verification enabled. [Certificate PR #1254](https://github.com/jellyfin/jellyfin-desktop/pull/1254)
+- [x] Keep local script launching on the native input path and verify existing shortcuts still work. `3e92df9`, then `81bfe04` (review S1): the page can no longer reach `userCommand`; the keymap still can. Verified on Linux with a configured native shortcut and fullscreen.
+- [ ] Limit native bridge access to the bundled connection screen and selected server. Verify that unrelated pages cannot reach native controls and that sign-in, settings, and playback still work. **Partly done (2026-12-12):** review S2–S6 (`81bfe04`) removed or narrowed the dangerous methods, and link clicks to another origin open in the browser. Server redirects are still followed in the window with the bridge attached, so the bridge is not yet bound to one origin.
+- [ ] Review the mixed-content defaults and evaluate per-server CA trust. (Not started; review S3 stops the page from turning on `main.ignoreSSLErrors`.) Verify standard HTTPS and private-CA connections with certificate verification enabled. [Certificate PR #1254](https://github.com/jellyfin/jellyfin-desktop/pull/1254)
 
 **SEC-2 input slice:** [`3e92df9`](https://github.com/AlexStapleton/jellyfin-desktop/commit/3e92df9) removes script and crash method publication and replaces the Web host-command dispatcher with explicit fullscreen control. Linux tests and GUI smoke passed on both server versions, including a configured native keyboard shortcut and toggling fullscreen. [Windows run 46088741752](https://github.com/AlexStapleton/jellyfin-desktop/actions/runs/46088741752) passed. The broader origin and capability policy is still pending.
 
@@ -138,14 +132,14 @@ Run these checks with the packaged Windows client against Server **12.4**. Windo
 - [x] Verify that the standalone Windows probe discovers the target Desktop missed.
 - [x] Verify the probe connects and launches the Jellyfin receiver.
 - [x] Locate the receiver step that can stall silently and add probe checks that distinguish an unreachable or untrusted server from a later playback failure.
-- [ ] Run the updated probe on Den TV and record which side of that boundary the failure is on.
-- [ ] Verify Jellyfin playback and stop against Server 12.4. Compare against Jellyfin Web in Chrome when available. [Desktop request #490](https://github.com/jellyfin/jellyfin-desktop/issues/490) · [Jellyfin Web report #8241](https://github.com/jellyfin/jellyfin-web/issues/8241)
+- [ ] Run the updated probe on Den TV and record which side of that boundary the failure is on. **Note (2026-12-12):** Desktop now casts itself, so try Den TV from Desktop first. The Den TV test on 2026-11-28 came after the server's NVIDIA driver was removed (2026-11-25), so a title that needed video conversion would have stalled on **Ready to Cast** in the same way.
+- [x] Verify Jellyfin playback and stop against Server 12.4. Done on Loft TV from Desktop (2026-12-10, `v2.1.0-pre2-fork.1`) and in daily use since. Compare against Jellyfin Web in Chrome when available. [Desktop request #490](https://github.com/jellyfin/jellyfin-desktop/issues/490) · [Jellyfin Web report #8241](https://github.com/jellyfin/jellyfin-web/issues/8241)
 - [x] Evaluate Windows-compatible Cast integrations and document the dependency and licensing implications. Chosen: a native sender using Qt Network only, no new dependency (`da94ad4`).
 - [x] Prove discovery, play, and stop against a fake receiver and a real Jellyfin 12.4 server.
 - [x] Prove discovery, play, and stop with one real receiver and a Jellyfin title. Loft TV, release `v2.1.0-pre2-fork.1` on Windows (2026-12-10).
-- [ ] Review the proof of concept and decide whether Cast belongs in the first public release or a later release.
+- [x] Review the proof of concept and decide whether Cast belongs in the first public release or a later release. Decided by shipping it: in every fork release from `v2.1.0-pre2-fork.1`, and in `v2.2.0` onwards.
 - [x] Add device selection, playback controls, disconnect, and error messages (`da94ad4`).
-- [ ] Verify the flow on a real receiver, including seek, track changes, reconnect after network loss, and account or server switch.
+- [ ] Verify the flow on a real receiver, including seek, track changes, reconnect after network loss, and account or server switch. Also the resume offer and the title after rejoining (`v2.2.1`). Tested so far only against a simulated receiver.
 
 ## 6. Release and maintain the fork
 
@@ -156,12 +150,12 @@ Run these checks with the packaged Windows client against Server **12.4**. Windo
 **REL-1 upstream status:** Upstream merged the same mpvqt 1.2.1 update as upstream PR #1313 on 2026-11-30. The working branch pins mpvqt `8a4d1ae` (v1.2.1), as upstream does, so the fork no longer carries its own dependency change for the shutdown fix. `codex/windows-mpvqt-teardown` is superseded. Its `mpvrenderer-wrapper.cpp` compatibility macro for older Qt headers remains in the fork.
 
 - [ ] Triage Windows shutdown and large-library memory usage on the preview build. Record which issues reproduce and prioritize fixes based on impact. [Shutdown #1352](https://github.com/jellyfin/jellyfin-desktop/issues/1352) · [Memory #1359](https://github.com/jellyfin/jellyfin-desktop/issues/1359)
-- [ ] Automate repeatable checks where practical. Keep manual checks for Windows packaging, the Radeon playback case, and receiver testing.
+- [x] Automate repeatable checks where practical. Keep manual checks for Windows packaging, the Radeon playback case, and receiver testing. Automated by 2026-12-12: Linux CTest (9 suites) including an end-to-end smoke test of the real app against a fake server; the Cast sender against a simulated receiver; the web-side Cast player in Node; Windows CTest, package contents, silent install and upgrade, removal of old files, and a start-up and clean-exit test of the installed app.
 - [x] Automate publishing: [release-windows.yml](.github/workflows/release-windows.yml) builds, tests, and publishes a Windows release from the Actions tab. [How to release](docs/releases/README.md)
 - [x] Publish test build `v2.1.0-pre2-fork.1` (pre-release) and record the Windows install result. Installed on Windows and cast to Loft TV (see the progress log). `v2.1.0-pre2-fork.2` followed from `aefedf8`.
-- [ ] Publish `v2.1.0-pre2-fork.3` with the review fixes: run **Release Windows build** from `master` with that tag. [Notes](docs/releases/v2.1.0-pre2-fork.3.md)
-- [ ] Review the Windows baseline and server compatibility results before publishing a preview. Include a changelog, exact build revision, tested server versions, and known limitations.
-- [ ] Run the same checks when updating from upstream, changing Qt or mpv, or adding support for a new server version.
+- [x] Publish `v2.1.0-pre2-fork.3` with the review fixes: run **Release Windows build** from `master` with that tag. [Notes](docs/releases/v2.1.0-pre2-fork.3.md)
+- [ ] Review the Windows baseline and server compatibility results before publishing a preview. Include a changelog, exact build revision, tested server versions, and known limitations. **Status (2026-12-12):** releases went ahead from `v2.1.0-pre2-fork.1` to `v2.3.0` with changelogs, build revisions and known issues, but the Windows server compatibility matrix in section 3 is still open, so no release lists tested server versions yet.
+Run the same checks when updating from upstream, changing Qt or mpv, or adding support for a new server version.
 
 ## Progress log
 
@@ -199,3 +193,4 @@ Run these checks with the packaged Windows client against Server **12.4**. Windo
 | 2026-12-11 | Release `v2.3.0` published | Built from `05bf89e` by Release Windows build run #10, started with the owner's approval; a full release, now the latest. Installer 188 MB, portable ZIP 243 MB, Cast probe and checksums attached. The first branch build hung in the new silent-upgrade check (`Start-Process -Wait` also waited for the relaunched app) and was cancelled; the check now waits for the installer process alone, with limits, and passed in both the branch build and the release build. |
 | 2026-12-12 | Cast: offer to resume after the TV stops by itself | The owner asked to fix the two big cast problems (4K/HDR fails to start; some films stop part-way). Both start on the server, whose Jellyfin is installed directly on Linux; the owner will run read-only checks there and paste the output (the failed `tonemap_cuda` job's `FFmpeg.Transcode-*.log`, `nvidia-smi` and the CUDA filters as the `jellyfin` user, and `dev/cast/check-stream.sh` on Black Panther 5:00–7:30). Meanwhile, the owner chose an app-side workaround: when the TV stops a video part-way through, Desktop asks whether to start it again 10 s earlier. Decisions and tests: [cast-options.md](docs/specs/cast-options.md#playback-stops-part-way-through-a-film-open-2026-12-10). CMake now configures again when `VERSION` changes (a stale build directory had kept reporting 2.2.1). Linux: 9/9 suites, cast player JS test 13/13. |
 | 2026-12-12 | 4K/HDR casting fixed on the server | 1917 plays on Loft TV again. Cause: an `apt autoremove -y` on 2026-11-25 had removed the server's NVIDIA driver (installed as automatic dependencies by an unattended upgrade), so every video conversion failed with `CUDA_ERROR_NO_DEVICE`. The owner reinstalled `nvidia-driver-580-server` (last series for the GTX 1060; now marked manual) and started `nvidia-persistenced` (idle P0 28 W → P8). Details: [cast-options.md](docs/specs/cast-options.md#which-files-fail-to-cast-and-why-2026-12-11). |
+| 2026-12-12 | Cleanup round | At the owner's request: the roadmap's current state rewritten and its checkboxes checked against the progress log (fork.3, Cast decision, real-receiver playback and stop, shortcut path and test automation ticked; the bridge origin item marked partly done; the Radeon diagnostics made conditional); next release's notes drafted in [unreleased.md](docs/releases/unreleased.md) with the known issues corrected (4K/HDR was the server). Code review leftovers: installer removes files older versions left (`f051497`), Windows CI start-up and clean-exit test (`f051497`), MPRIS artwork as a cached file (`d249c4e`). Not done: pinning appimagetool's type2 runtime, because reading AppImage's `type2-runtime` repository was not allowed from this session. |
