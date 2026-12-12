@@ -107,7 +107,7 @@ Commits are on master after the merge described in the ROADMAP.
 ## Left for later
 
 - ~~Windows smoke test: start the packaged app on the Windows runner.~~ Done 2026-12-12 (f051497): the CI upgrade check runs the installed app for 15 s, needs its window, and checks it exits cleanly on close.
-- AppImage: pin appimagetool's type2 runtime (still from a moving tag).
+- ~~AppImage: pin appimagetool's type2 runtime (still from a moving tag).~~ Done 2026-12-12: `dev/appimage/Dockerfile` downloads `runtime-x86_64` from type2-runtime's dated release `20251108`, checks its SHA-256 and passes it with `--runtime-file`.
 - ~~MPRIS artwork as a cached file instead of a data URI.~~ Done 2026-12-12: saved to `<cache>/mpris-art/<sha1>.<ext>`, only the current image kept; data URI only if saving fails. Two new `test_mpris` checks.
 - ~~Upgrading over an older install leaves the files removed in B-4 in the app folder.~~ Done 2026-12-12 (f051497): the installer deletes them (`*.qmltypes` excepted, spread over many folders); the CI upgrade check plants some and checks they go.
 - `glsl-shaders` support, if wanted, would need a safe source (for example a fixed shader folder inside the profile).

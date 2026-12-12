@@ -34,6 +34,17 @@ RUN wget -q "https://github.com/AppImage/appimagetool/releases/download/${APPIMA
     ./appimagetool-x86_64.AppImage --appimage-extract && \
     mv squashfs-root appimagetool && rm appimagetool-x86_64.AppImage
 
+# The AppImage runtime (the small program at the start of every AppImage that
+# mounts and starts it). Without --runtime-file appimagetool downloads it
+# from type2-runtime's "continuous" release, which changes over time. Pinned
+# to the dated release and checked by SHA-256; to update, pick a newer dated
+# tag (git ls-remote --tags https://github.com/AppImage/type2-runtime) and
+# change both values.
+ARG APPIMAGE_RUNTIME_TAG=20251108
+ARG APPIMAGE_RUNTIME_SHA256=2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d
+RUN wget -q -O runtime-x86_64 "https://github.com/AppImage/type2-runtime/releases/download/${APPIMAGE_RUNTIME_TAG}/runtime-x86_64" && \
+    echo "${APPIMAGE_RUNTIME_SHA256}  runtime-x86_64" | sha256sum -c -
+
 # Build and install
 COPY . /src
 RUN test -f /src/external/mpvqt/CMakeLists.txt || \
@@ -171,6 +182,7 @@ RUN chmod +x /AppDir/AppRun
 # Build the AppImage
 RUN mkdir -p /output && \
     ARCH=x86_64 /opt/tools/appimagetool/AppRun --no-appstream \
+    --runtime-file /opt/tools/runtime-x86_64 \
     /AppDir /output/JellyfinDesktop-x86_64.AppImage
 
 # Only the AppImage, for --output type=local: exporting the multi-GB build
