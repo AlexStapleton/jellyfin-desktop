@@ -353,6 +353,19 @@ kept), while `nvidia-kernel-common-580-server` is still installed at a newer
 `580-server` driver packages; `/var/log/apt/history.log*` shows what removed
 it, to stop it happening again.
 
+**What removed it** (`/var/log/apt/history.log*`): on 2026-07-25
+`unattended-upgrade` moved the driver from the 535-server series to
+580-server and installed every 580 package as *automatic*, i.e. only
+needed by something else. Once nothing installed by hand depended on them,
+a manual `apt autoremove -y` on 2026-11-25 removed the whole driver,
+`nvidia-driver-580-server`, `nvidia-dkms-580-server`,
+`libnvidia-encode/decode-580-server` and `dkms` included. GPU conversion has
+failed since then, before all the cast tests here. Secure Boot is off. Fix:
+`apt install nvidia-driver-580-server linux-headers-$(uname -r)
+linux-headers-generic`, which also marks the driver as installed by hand so a
+later `autoremove` keeps it; then reboot and check with `nvidia-smi` and an
+`h264_nvenc` test as the `jellyfin` user.
+
 **Loft TV is a Chromecast Ultra** (model NC2-6A5-D, per the model table in
 Wikipedia's Chromecast article). Google lists it as playing H.264 up to level
 4.2 at 1080p/60, HEVC Main and Main10 up to level 5.1 at 4K/60, VP9 profiles
