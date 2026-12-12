@@ -1,0 +1,94 @@
+name: bench-libmpv
+
+# Compares the two Windows libmpv builds the package ships: libmpv-2.dll
+# (x86-64-v3, AVX2) and libmpv-fallback.dll (baseline x86-64), on software
+# decoding of test files. Not part of the build; run it by hand, or it runs
+# when this file or dev/bench changes on a branch. See dev/bench/README.md.
+on:
+  workflow_dispatch:
+    inputs:
+      rounds:
+        description: Rounds per scenario
+        default: '5'
+  push:
+    branches-ignore:
+      - master
+    paths:
+      - .github/workflows/bench-libmpv.yml
+      - dev/bench/**
+
+permissions:
+  contents: read
+
+jobs:
+  media:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+    - uses: actions/checkout@v7
+    - name: Install ffmpeg
+      run: sudo apt-get update -q && sudo apt-get install -y -q ffmpeg
+    - name: Make test files
+      run: bash dev/bench/make-media.sh media
+    - uses: actions/upload-artifact@v7
+      with:
+        name: bench-media
+        path: media
+        retention-days: 1
+        compression-level: 0
+
+  bench:
+    needs: media
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+    - uses: actions/checkout@v7
+    - uses: actions/download-artifact@v8
+      with:
+        name: bench-media
+        path: media
+    - name: Download both libmpv builds
+      # The same archives build-windows.yml packages, checked against the
+      # SHA-256 values pinned in dev/windows/common.bat.
+      run: |
+        set -euo pipefail
+        val() { sed -n "s/^set $1=\\(.*\\)\\r\\?$/\\1/p" dev/windows/common.bat | tr -d '\r'; }
+        version="$(val MPV_VERSION)"
+        echo "mpv $version"
+        for arch in x86_64-v3 x86_64; do
+          case "$arch" in
+            x86_64-v3) sha="$(val MPV_SHA256_X86_64_V3)" ;;
+            x86_64) sha="$(val MPV_SHA256_X86_64)" ;;
+          esac
+          [ -n "$sha" ] || { echo "No SHA-256 for $arch in common.bat" >&2; exit 1; }
+          curl -fsSL --retry 3 -o "mpv-$arch.7z" \
+            "https://sourceforge.net/projects/mpv-player-windows/files/libmpv/mpv-dev-${arch}-${version}.7z/download"
+          echo "$sha  mpv-$arch.7z" | sha256sum -c -
+          7z x -y "-ompv-$arch" "mpv-$arch.7z" libmpv-2.dll > /dev/null
+        done
+        sha256sum mpv-*/libmpv-2.dll
+      shell: bash
+    - name: Build mpvbench
+      run: |
+        for /f "tokens=*" %%i in ('"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath') do set "VS_PATH=%%i"
+        call "%VS_PATH%\VC\Auxiliary\Build\vcvars64.bat" > nul
+        cl /nologo /O2 /W3 dev\bench\mpvbench.c /Fe:mpvbench.exe
+      shell: cmd
+    - name: Run the benchmark
+      env:
+        ROUNDS: ${{ inputs.rounds }}
+      run: |
+        $rounds = if ($env:ROUNDS) { [int]$env:ROUNDS } else { 5 }
+        ./dev/bench/run-bench.ps1 -Bench ./mpvbench.exe -Media media `
+          -Primary (Resolve-Path mpv-x86_64-v3/libmpv-2.dll) `
+          -Fallback (Resolve-Path mpv-x86_64/libmpv-2.dll) `
+          -Rounds $rounds -Csv results.csv -Summary summary.md
+        Get-Content summary.md | Add-Content $env:GITHUB_STEP_SUMMARY
+      shell: pwsh
+    - uses: actions/upload-artifact@v7
+      if: always()
+      with:
+        name: bench-results
+        path: |
+          results.csv
+          summary.md
