@@ -20,6 +20,8 @@
 #include <QDebug>
 #include <QRegularExpression>
 #include <QPointer>
+#include <QElapsedTimer>
+#include <memory>
 #include <QWindow>
 #include <QVariant>
 #include <functional>
@@ -95,7 +97,17 @@ SystemComponent::SystemComponent(QObject* parent) : ComponentBase(parent), m_pla
     if (state == "downloading" || state == "verifying" || state == "cancelled")
       setUpdateState(state);
   });
-  connect(m_updater, &Updater::progress, this, [this](qint64 received, qint64 total) {
+  // The network reports progress for every chunk, thousands of times per download;
+  // the page needs at most 4 a second, plus the last one.
+  auto progressClock = std::make_shared<QElapsedTimer>();
+  auto lastProgress = std::make_shared<qint64>(-1);
+  connect(m_updater, &Updater::progress, this,
+          [this, progressClock, lastProgress](qint64 received, qint64 total) {
+    const bool newDownload = received < *lastProgress || !progressClock->isValid();
+    if (!newDownload && received != total && progressClock->elapsed() < 250)
+      return;
+    progressClock->start();
+    *lastProgress = received;
     emit updateDownloadProgress(double(received), double(total));
   });
   connect(m_updater, &Updater::failed, this, [this](const QString& message) {

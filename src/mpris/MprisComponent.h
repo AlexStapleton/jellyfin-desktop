@@ -5,7 +5,6 @@
 #include <QDBusConnection>
 #include <QDBusObjectPath>
 #include <QVariantMap>
-#include <QTimer>
 #include <memory>
 
 #include "ComponentManager.h"
@@ -90,17 +89,6 @@ public Q_SLOTS:
   void setShuffle(bool value);
 
 private Q_SLOTS:
-  void onPlayerPlaying();
-  void onPlayerPaused();
-  void onPlayerStopped();
-  void onPlayerFinished();
-  void onPlayerStateChanged(PlayerComponent::State newState, PlayerComponent::State oldState);
-  void onPlayerPositionUpdate(quint64 position);
-  void onPlayerDurationChanged(qint64 duration);
-  void onPlayerVolumeChanged();
-  void onShuffleModeChanged(bool shuffleEnabled);
-  void onRepeatModeChanged(const QString& repeatMode);
-
   void onAlbumArtReady(const QByteArray& imageData, const QString& mimeType);
   void onAlbumArtUnavailable();
   void onPlayerItemLoaded(const QVariantMap& meta, QUrl baseUrl);
@@ -120,7 +108,6 @@ private:
   void updateMetadata(const QVariantMap& jellyfinMeta);
   void emitPropertyChange(const QString& interface, const QString& property, const QVariant& value);
   void emitMultiplePropertyChanges(const QString& interface, const QVariantMap& properties);
-  void connectPlayerSignals();
   void disconnectPlayerSignals();
   QString generateTrackId() const;
   void updateNavigationCapabilities();
@@ -138,7 +125,6 @@ private:
   QString m_currentTrackId;
   QString m_currentMediaType;
 
-  QTimer* m_positionTimer;
   bool m_canGoNext;
   bool m_canGoPrevious;
 

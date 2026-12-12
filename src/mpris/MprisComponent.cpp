@@ -32,7 +32,6 @@ MprisComponent::MprisComponent(QObject* parent)
   , m_playbackStatus("Stopped")
   , m_position(0)
   , m_duration(0)
-  , m_positionTimer(nullptr)
   , m_canGoNext(false)
   , m_canGoPrevious(false)
   , m_shuffle(false)
@@ -100,7 +99,6 @@ void MprisComponent::componentPostInitialize()
     return;
 
   m_player = &PlayerComponent::Get();
-  connectPlayerSignals();
 
   // Connect to PlayerComponent media integration signals
   connect(m_player, &PlayerComponent::shuffleChanged, this, &MprisComponent::notifyShuffleChange);
@@ -125,20 +123,6 @@ void MprisComponent::componentPostInitialize()
     connect(m_player->albumArtProvider(), &AlbumArtProvider::artworkUnavailable,
             this, &MprisComponent::onAlbumArtUnavailable);
   }
-
-  m_positionTimer = new QTimer(this);
-  m_positionTimer->setInterval(500);
-  connect(m_positionTimer, &QTimer::timeout, [this]() {
-    if (m_playbackStatus == "Playing")
-    {
-    }
-  });
-}
-
-void MprisComponent::connectPlayerSignals()
-{
-  if (!m_player)
-    return;
 }
 
 void MprisComponent::disconnectPlayerSignals()
@@ -519,8 +503,6 @@ void MprisComponent::notifyPlaybackState(const QString& state)
     properties["Metadata"] = m_metadata;
     emitMultiplePropertyChanges("org.mpris.MediaPlayer2.Player", properties);
 
-    if (m_positionTimer)
-      m_positionTimer->start();
   }
   else if (state == "Paused")
   {
@@ -535,13 +517,9 @@ void MprisComponent::notifyPlaybackState(const QString& state)
     properties["CanControl"] = canControl();
     emitMultiplePropertyChanges("org.mpris.MediaPlayer2.Player", properties);
 
-    if (m_positionTimer)
-      m_positionTimer->stop();
   }
   else if (state == "Stopped")
   {
-    if (m_positionTimer)
-      m_positionTimer->stop();
 
     m_position = 0;
     m_duration = 0;
@@ -614,209 +592,6 @@ void MprisComponent::notifyVolumeChange(double volume)
     m_volume = newVolume;
     emitPropertyChange("org.mpris.MediaPlayer2.Player", "Volume", m_volume);
   }
-}
-
-void MprisComponent::onPlayerPlaying()
-{
-  qDebug() << "MPRIS: Player playing";
-
-  m_playbackStatus = "Playing";
-  updateNavigationCapabilities();
-  bool seekable = canSeek();
-
-  QVariantMap properties;
-  properties["PlaybackStatus"] = "Playing";
-  properties["CanPlay"] = canPlay();
-  properties["CanPause"] = canPause();
-  properties["CanSeek"] = seekable;
-  properties["CanControl"] = canControl();
-  properties["Rate"] = m_rate;
-  properties["Metadata"] = m_metadata;
-  emitMultiplePropertyChanges("org.mpris.MediaPlayer2.Player", properties);
-
-  if (m_positionTimer)
-    m_positionTimer->start();
-}
-
-void MprisComponent::onPlayerPaused()
-{
-  qDebug() << "MPRIS: Player paused";
-  updatePlaybackStatus("Paused");
-  if (m_positionTimer)
-    m_positionTimer->stop();
-}
-
-void MprisComponent::onPlayerStopped()
-{
-  qDebug() << "MPRIS: Player stopped";
-  if (m_positionTimer)
-    m_positionTimer->stop();
-
-  m_position = 0;
-  m_duration = 0;
-
-  m_playbackStatus = "Stopped";
-  updateNavigationCapabilities();
-  bool seekable = canSeek();
-
-  QVariantMap properties;
-  properties["PlaybackStatus"] = "Stopped";
-  properties["CanPlay"] = canPlay();
-  properties["CanPause"] = canPause();
-  properties["CanSeek"] = seekable;
-  properties["CanControl"] = canControl();
-  emitMultiplePropertyChanges("org.mpris.MediaPlayer2.Player", properties);
-}
-
-void MprisComponent::onPlayerFinished()
-{
-  updatePlaybackStatus("Stopped");
-  if (m_positionTimer)
-    m_positionTimer->stop();
-
-  qDebug() << "MPRIS: Playback finished, clearing metadata";
-  m_position = 0;
-  m_duration = 0;
-  m_metadata.clear();
-  m_currentTrackId.clear();
-  m_canGoNext = false;
-  m_canGoPrevious = false;
-  m_currentArtUrl.clear();
-
-  QVariantMap properties;
-  properties["Metadata"] = m_metadata;
-  properties["CanGoNext"] = false;
-  properties["CanGoPrevious"] = false;
-  properties["CanControl"] = canControl();
-  emitMultiplePropertyChanges("org.mpris.MediaPlayer2.Player", properties);
-}
-
-void MprisComponent::onPlayerStateChanged(PlayerComponent::State newState, PlayerComponent::State oldState)
-{
-  qDebug() << "MPRIS: State changed from" << static_cast<int>(oldState) << "to" << static_cast<int>(newState);
-  m_playerState = newState;
-
-  if (newState == PlayerComponent::State::finished)
-  {
-    if (!m_canGoNext)
-    {
-      qDebug() << "MPRIS: Finished with no next item, clearing metadata";
-      m_metadata.clear();
-      m_currentTrackId.clear();
-      m_currentArtUrl.clear();
-
-      QVariantMap properties;
-      properties["Metadata"] = m_metadata;
-      emitMultiplePropertyChanges("org.mpris.MediaPlayer2.Player", properties);
-    }
-    else
-    {
-      qDebug() << "MPRIS: Finished but next item available, keeping metadata";
-    }
-  }
-  else if (newState == PlayerComponent::State::canceled)
-  {
-    if (!m_isNavigating)
-    {
-      qDebug() << "MPRIS: Canceled (exiting playback), clearing metadata";
-      m_metadata.clear();
-      m_currentTrackId.clear();
-      m_canGoNext = false;
-      m_canGoPrevious = false;
-      m_currentArtUrl.clear();
-
-      QVariantMap properties;
-      properties["Metadata"] = m_metadata;
-      properties["CanGoNext"] = false;
-      properties["CanGoPrevious"] = false;
-      emitMultiplePropertyChanges("org.mpris.MediaPlayer2.Player", properties);
-    }
-    else
-    {
-      qDebug() << "MPRIS: Canceled during navigation, keeping metadata (will be updated by queueMedia)";
-    }
-
-    m_isNavigating = false;
-  }
-  else if (newState == PlayerComponent::State::error)
-  {
-    qDebug() << "MPRIS: Clearing metadata due to error state";
-    m_metadata.clear();
-    m_currentTrackId.clear();
-    m_currentArtUrl.clear();
-
-    QVariantMap properties;
-    properties["Metadata"] = m_metadata;
-    emitMultiplePropertyChanges("org.mpris.MediaPlayer2.Player", properties);
-  }
-}
-
-void MprisComponent::onPlayerPositionUpdate(quint64 position)
-{
-  m_position = position * 1000;
-
-  if (m_seekPending && m_playerAdaptor) {
-    m_seekPending = false;
-    Q_EMIT m_playerAdaptor->Seeked(m_position);
-  }
-}
-
-void MprisComponent::onPlayerDurationChanged(qint64 duration)
-{
-  qint64 mpvDuration = duration * 1000;
-
-  qDebug() << "MPRIS: MPV duration:" << mpvDuration << "Jellyfin duration:" << m_duration;
-
-  m_duration = mpvDuration;
-
-  m_metadata["mpris:length"] = QVariant::fromValue(m_duration);
-
-  qDebug() << "MPRIS: Duration updated, CanSeek:" << canSeek();
-
-  if (m_playbackStatus == "Playing")
-  {
-    QVariantMap properties;
-    properties["Metadata"] = m_metadata;
-    properties["CanSeek"] = canSeek();
-    emitMultiplePropertyChanges("org.mpris.MediaPlayer2.Player", properties);
-  }
-}
-
-void MprisComponent::onPlayerVolumeChanged()
-{
-  emitPropertyChange("org.mpris.MediaPlayer2.Player", "Volume", volume());
-}
-
-void MprisComponent::onShuffleModeChanged(bool shuffleEnabled)
-{
-  if (m_currentMediaType != "Audio")
-    return;
-
-  m_shuffle = shuffleEnabled;
-  qDebug() << "MPRIS: Shuffle mode changed from web client to:" << shuffleEnabled;
-  emitPropertyChange("org.mpris.MediaPlayer2.Player", "Shuffle", shuffle());
-}
-
-void MprisComponent::onRepeatModeChanged(const QString& repeatMode)
-{
-  if (m_currentMediaType != "Audio")
-    return;
-
-  QString mprisLoopStatus;
-  if (repeatMode == "RepeatNone")
-    mprisLoopStatus = "None";
-  else if (repeatMode == "RepeatOne")
-    mprisLoopStatus = "Track";
-  else if (repeatMode == "RepeatAll")
-    mprisLoopStatus = "Playlist";
-  else {
-    qWarning() << "MPRIS: Unknown repeat mode from web client:" << repeatMode;
-    return;
-  }
-
-  m_loopStatus = mprisLoopStatus;
-  qDebug() << "MPRIS: Repeat mode changed from web client:" << repeatMode << "-> MPRIS:" << mprisLoopStatus;
-  emitPropertyChange("org.mpris.MediaPlayer2.Player", "LoopStatus", loopStatus());
 }
 
 void MprisComponent::updatePlaybackStatus(const QString& status)

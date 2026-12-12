@@ -104,7 +104,6 @@ void Log::CensorAuthTokens(QString& msg)
   elidePattern(msg, "api_key=", 32);
   elidePattern(msg, "X-MediaBrowser-Token%3D", 32);
   elidePattern(msg, "X-MediaBrowser-Token=", 32);
-  elidePattern(msg, "api_key=", 32);
   elidePattern(msg, "ApiKey=", 32);
   elidePattern(msg, "AccessToken=", 32);
   elidePattern(msg, "AccessToken\":\"", 32);

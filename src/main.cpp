@@ -499,6 +499,15 @@ int main(int argc, char *argv[])
     app.setDesktopFileName("org.jellyfin.JellyfinDesktop");
 #endif
 
+    // Before anything starts Chromium: a second launch only hands over to the
+    // running app, and should not spawn WebEngine processes first.
+    UniqueApplication* uniqueApp = new UniqueApplication(&app);
+    if (!uniqueApp->ensureUnique())
+    {
+      Log::Cleanup();
+      return EXIT_SUCCESS;
+    }
+
     // Configure default WebEngineProfile paths early (profile is already set)
     {
       QWebEngineProfile* defaultProfile = QWebEngineProfile::defaultProfile();
@@ -509,13 +518,6 @@ int main(int argc, char *argv[])
 #if defined(Q_OS_MAC) && defined(NDEBUG)
     PFMoveToApplicationsFolderIfNecessary();
 #endif
-
-    UniqueApplication* uniqueApp = new UniqueApplication(&app);
-    if (!uniqueApp->ensureUnique())
-    {
-      Log::Cleanup();
-      return EXIT_SUCCESS;
-    }
 
 #ifdef Q_OS_UNIX
     // install signals handlers for proper app closing.
@@ -572,6 +574,10 @@ int main(int argc, char *argv[])
       public:
         PopupFixer(QQuickWindow* mainWin) : m_mainWindow(mainWin) {}
         bool eventFilter(QObject* obj, QEvent* event) override {
+          // Installed on the application, so it sees every event of every object.
+          if (event->type() != QEvent::Show) {
+            return QObject::eventFilter(obj, event);
+          }
           auto* win = qobject_cast<QWindow*>(obj);
           if (!win || win == m_mainWindow) {
             return QObject::eventFilter(obj, event);

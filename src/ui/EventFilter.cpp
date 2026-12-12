@@ -64,6 +64,24 @@ static QString keyEventToKeyString(QKeyEvent *kevent)
 ///////////////////////////////////////////////////////////////////////////////////////////////////
 bool EventFilter::eventFilter(QObject* watched, QEvent* event)
 {
+  // This filter sees every event of the window, including one per frame; only
+  // input and drops are handled below, so leave the rest at once.
+  switch (event->type())
+  {
+    case QEvent::KeyPress:
+    case QEvent::KeyRelease:
+    case QEvent::ShortcutOverride:
+    case QEvent::MouseButtonPress:
+    case QEvent::MouseButtonRelease:
+    case QEvent::MouseButtonDblClick:
+    case QEvent::MouseMove:
+    case QEvent::Wheel:
+    case QEvent::Drop:
+      break;
+    default:
+      return QObject::eventFilter(watched, event);
+  }
+
   QQuickWindow* window = qobject_cast<QQuickWindow*>(parent());
 
   if (window && window->property("webDesktopMode").toBool())

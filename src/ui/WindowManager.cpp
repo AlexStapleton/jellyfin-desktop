@@ -10,6 +10,7 @@
 #include "system/SystemComponent.h"
 
 #include <QCursor>
+#include <memory>
 #include <QEvent>
 #include <QGuiApplication>
 #include <QScreen>
@@ -105,8 +106,16 @@ void WindowManager::initializeWindow(QQuickWindow* window)
   // Separate handlers for size and position
   // Use deferred save to ensure windowState is updated before checking
   // (geometry signals fire before state signals during maximize transition)
-  auto scheduleSizeSave = [this]() {
-    QTimer::singleShot(0, this, [this]() {
+  //
+  // A resize or move changes width and height (or x and y) together, many times a
+  // second while dragging: queue at most one save of each kind at a time.
+  auto sizeSavePending = std::make_shared<bool>(false);
+  auto scheduleSizeSave = [this, sizeSavePending]() {
+    if (*sizeSavePending)
+      return;
+    *sizeSavePending = true;
+    QTimer::singleShot(0, this, [this, sizeSavePending]() {
+      *sizeSavePending = false;
       if (m_window) {
         saveWindowSize();
         m_geometrySaveTimer->start();  // Debounced disk sync
@@ -114,8 +123,13 @@ void WindowManager::initializeWindow(QQuickWindow* window)
     });
   };
 
-  auto schedulePositionSave = [this]() {
-    QTimer::singleShot(0, this, [this]() {
+  auto positionSavePending = std::make_shared<bool>(false);
+  auto schedulePositionSave = [this, positionSavePending]() {
+    if (*positionSavePending)
+      return;
+    *positionSavePending = true;
+    QTimer::singleShot(0, this, [this, positionSavePending]() {
+      *positionSavePending = false;
       if (m_window) {
         saveWindowPosition();
         m_geometrySaveTimer->start();  // Debounced disk sync
@@ -640,11 +654,6 @@ void WindowManager::saveWindowSize()
   bool isMaximized = m_window->windowState() & Qt::WindowMaximized;
   bool isFullScreen = m_window->windowState() & Qt::WindowFullScreen;
 
-  qDebug() << "saveWindowSize: windowState=" << m_window->windowState()
-           << "isMaximized=" << isMaximized << "isFullScreen=" << isFullScreen
-           << "currentSize=" << m_window->size()
-           << "m_windowedGeometry=" << m_windowedGeometry;
-
   // Only save size if NOT maximized or fullscreen
   if (!isMaximized && !isFullScreen)
   {
@@ -655,10 +664,6 @@ void WindowManager::saveWindowSize()
     QScreen* primary = QGuiApplication::primaryScreen();
     QSize currentScreenSize = primary ? primary->geometry().size() : QSize();
     bool sizeUnchanged = (size == m_initialSize && currentScreenSize == m_initialScreenSize);
-
-    qDebug() << "saveWindowSize: NOT maximized, saving size=" << size
-             << "sizeUnchanged=" << sizeUnchanged
-             << "m_initialSize=" << m_initialSize;
 
     if (sizeUnchanged)
     {
@@ -676,10 +681,6 @@ void WindowManager::saveWindowSize()
       section->setValue(sizeHeightKey(), size.height());
     }
   }
-  else
-  {
-    qDebug() << "saveWindowSize: IS maximized/fullscreen, NOT saving size, preserving m_windowedGeometry=" << m_windowedGeometry;
-  }
 
   // Revert maximized key when not maximized (if no default exists)
   // Don't change maximized state when in fullscreen (preserve pre-fullscreen state)
@@ -687,7 +688,6 @@ void WindowManager::saveWindowSize()
   {
     if (!isMaximized)
     {
-      qDebug() << "saveWindowSize: resetting maximized key";
       section->resetValue(maximizedKey());
     }
     else
@@ -695,10 +695,6 @@ void WindowManager::saveWindowSize()
       qDebug() << "saveWindowSize: setting maximized=true, key=" << maximizedKey();
       section->setValue(maximizedKey(), true);
     }
-  }
-  else
-  {
-    qDebug() << "saveWindowSize: in fullscreen, not changing maximized key";
   }
 }
 
