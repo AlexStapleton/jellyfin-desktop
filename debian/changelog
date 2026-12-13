@@ -1,3 +1,11 @@
+jellyfin-desktop (2.4.1-1) unstable; urgency=medium
+
+  * Chromecast: the video player screen works after moving playback from
+    Desktop to the TV (timeline, Ends at, subtitle and settings menus,
+    chapter buttons and keys)
+
+ -- Jellyfin Desktop fork <noreply@github.com>  Sun, 13 Dec 2026 01:00:00 +0000
+
 jellyfin-desktop (2.4.0-1) unstable; urgency=medium
 
   * Chromecast: offer to resume when the TV stops a video part-way through
