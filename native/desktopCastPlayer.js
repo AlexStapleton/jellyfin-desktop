@@ -72,6 +72,11 @@ function normalizeImages(state) {
     }
 }
 
+// The properties of obj that are set (not null or undefined).
+function definedOnly(obj) {
+    return Object.fromEntries(Object.entries(obj).filter(([, v]) => v != null));
+}
+
 // 1:02:03 or 6:19.
 function formatTicks(ticks) {
     const total = Math.floor(ticks / 10000000);
@@ -134,9 +139,14 @@ class desktopCastPlayer {
         // Until this time a 'playbackstop' is the answer to Identify (see
         // _identify()), not the end of playback.
         this._deviceStateDeadline = 0;
-        // Item details fetched from the server when the receiver reports an
-        // item without them: { id, item }.
+        // The playing item's full details ({ id, item }): from the play
+        // command when Desktop started it, otherwise read from the server.
         this._itemDetails = null;
+        // Full items Desktop recently sent to the receiver, by id. Jellyfin
+        // Web loads them with chapters, media sources and trickplay before
+        // it plays them; keeping them gives the player screen those at
+        // 'playbackstart' instead of a moment later.
+        this._knownItems = new Map();
 
         this._apiPromise = window.apiPromise.then((api) => {
             const cast = api.cast;
@@ -548,11 +558,15 @@ class desktopCastPlayer {
             case 'connectionerror':
                 this._toast(this._globalize.translate('MessageChromecastConnectionError'));
                 break;
-            case 'playbackstart':
+            case 'playbackstart': {
                 this._deviceStateDeadline = 0;
-                this._events.trigger(this, 'playbackstart', [this.getPlayerStateInternal(data)]);
+                this._useKnownItem(data?.NowPlayingItem);
+                const state = this.getPlayerStateInternal(data);
+                this._events.trigger(this, 'playbackstart', [state]);
                 this._playNextAfterEnded = true;
+                if (state?.NowPlayingItem?.Id) this._fetchItemDetails(state.NowPlayingItem);
                 break;
+            }
             case 'playbackstop': {
                 if (Date.now() < this._deviceStateDeadline) {
                     // The answer to Identify from a receiver that is playing.
@@ -615,6 +629,7 @@ class desktopCastPlayer {
     _onDeviceState(data) {
         if (!data?.NowPlayingItem?.Id) return;
         const knownId = this.lastPlayerData?.NowPlayingItem?.Id;
+        this._useKnownItem(data.NowPlayingItem);
         const state = this.getPlayerStateInternal(data);
         if (knownId === data.NowPlayingItem.Id) {
             // Rejoined after a lost connection: still the same item.
@@ -626,10 +641,14 @@ class desktopCastPlayer {
         this._fetchItemDetails(state.NowPlayingItem);
     }
 
-    // Fills in the title and images when the receiver sent only the item id
-    // (it no longer had the item's details).
+    // Reads the playing item from the server once per item. The receiver
+    // reports only part of it: the title and images are missing when it no
+    // longer had the item's details, and chapters, media sources and
+    // trickplay never come with it. Jellyfin Web's player screen needs those
+    // through currentItem() and currentMediaSource().
     async _fetchItemDetails(nowPlaying) {
-        if (nowPlaying.Name || this._itemDetails?.id === nowPlaying.Id) return;
+        this._useKnownItem(nowPlaying);
+        if (this._itemDetails?.id === nowPlaying.Id) return;
         this._itemDetails = { id: nowPlaying.Id, item: null };
         try {
             const apiClient = (nowPlaying.ServerId && this._connections.getApiClient(nowPlaying.ServerId)) ||
@@ -646,13 +665,32 @@ class desktopCastPlayer {
         }
     }
 
+    _rememberItems(items) {
+        for (const item of items || []) {
+            // Only full items: a bare reference has no chapters or sources.
+            if (!item?.Id || !item.MediaSources) continue;
+            this._knownItems.delete(item.Id);
+            this._knownItems.set(item.Id, item);
+        }
+        while (this._knownItems.size > 100) {
+            this._knownItems.delete(this._knownItems.keys().next().value);
+        }
+    }
+
+    _useKnownItem(nowPlaying) {
+        const item = nowPlaying?.Id ? this._knownItems.get(nowPlaying.Id) : null;
+        if (item && this._itemDetails?.item !== item) {
+            this._itemDetails = { id: nowPlaying.Id, item };
+        }
+    }
+
     _applyItemDetails(state) {
         const nowPlaying = state?.NowPlayingItem;
         const item = this._itemDetails?.item;
-        if (!nowPlaying || nowPlaying.Name || !item || this._itemDetails.id !== nowPlaying.Id) return;
+        if (!nowPlaying || !item || this._itemDetails.id !== nowPlaying.Id) return;
         for (const key of ['Name', 'ServerId', 'Type', 'MediaType', 'SeriesName', 'IndexNumber',
             'IndexNumberEnd', 'ParentIndexNumber', 'ProductionYear', 'PremiereDate', 'Album',
-            'Artists', 'Chapters', 'RunTimeTicks']) {
+            'Artists', 'Chapters', 'RunTimeTicks', 'Trickplay']) {
             if (nowPlaying[key] == null && item[key] != null) nowPlaying[key] = item[key];
         }
         if (!nowPlaying.MediaStreams?.length && item.MediaSources?.[0]?.MediaStreams) {
@@ -743,6 +781,11 @@ class desktopCastPlayer {
         if (data?.PlayState && data.PlayState.PlaybackRate == null) {
             data.PlayState.PlaybackRate = 1;
         }
+        // Likewise its settings menu printed "Repeat Modeundefined" without
+        // a repeat mode.
+        if (data?.PlayState && data.PlayState.RepeatMode == null) {
+            data.PlayState.RepeatMode = 'RepeatNone';
+        }
 
         this._applyItemDetails(data);
         normalizeImages(data);
@@ -829,6 +872,7 @@ class desktopCastPlayer {
         if (options.items.length > 1 && options.ids) {
             options.items.sort((a, b) => options.ids.indexOf(a.Id) - options.ids.indexOf(b.Id));
         }
+        this._rememberItems(options.items);
 
         options.items = options.items.map((i) => ({
             Id: i.Id,
@@ -954,7 +998,7 @@ class desktopCastPlayer {
     _nowPlaying() { return this.lastPlayerData?.NowPlayingItem || {}; }
 
     isFullscreen() { return this._playState().IsFullscreen; }
-    getRepeatMode() { return this._playState().RepeatMode; }
+    getRepeatMode() { return this._playState().RepeatMode || 'RepeatNone'; }
     getQueueShuffleMode() { return this._playState().ShuffleMode; }
     getAudioStreamIndex() { return this._playState().AudioStreamIndex; }
     getSubtitleStreamIndex() { return this._playState().SubtitleStreamIndex; }
@@ -970,17 +1014,86 @@ class desktopCastPlayer {
     playbackStartTime() { return this._playState().PlaybackStartTimeTicks ?? null; }
     getPlaybackRate() { return this._playState().PlaybackRate ?? 1; }
 
+    // Jellyfin Web asks the player for these first and otherwise falls back
+    // to what it recorded when it started playback itself, which is nothing
+    // for a cast session. Its settings menu, chapter keys and subtitle offset
+    // then read properties of null and stopped.
+    currentItem() {
+        const nowPlaying = this.lastPlayerData?.NowPlayingItem;
+        if (!nowPlaying?.Id) return null;
+        const item = this._itemDetails?.id === nowPlaying.Id ? this._itemDetails.item : null;
+        return item ? { ...item, ...definedOnly(nowPlaying) } : nowPlaying;
+    }
+
+    currentMediaSource() {
+        const nowPlaying = this.lastPlayerData?.NowPlayingItem;
+        if (!nowPlaying?.Id) return null;
+        const playState = this._playState();
+        const item = this._itemDetails?.id === nowPlaying.Id ? this._itemDetails.item : null;
+        const sources = item?.MediaSources || [];
+        const source = sources.find((s) => s.Id === playState.MediaSourceId) || sources[0];
+        const streams = nowPlaying.MediaStreams?.length ? nowPlaying.MediaStreams : source?.MediaStreams || [];
+        return {
+            ...source,
+            Id: source?.Id || playState.MediaSourceId || nowPlaying.Id,
+            RunTimeTicks: source?.RunTimeTicks || nowPlaying.RunTimeTicks,
+            MediaStreams: streams,
+        };
+    }
+
+    playMethod() { return this._playState().PlayMethod || null; }
+
+    // Jellyfin Web's video player screen reads player.streamInfo.mediaSource.Id
+    // directly (for seek preview thumbnails); playback started elsewhere
+    // left it undefined and the read threw.
+    get streamInfo() {
+        return { item: this.currentItem(), mediaSource: this.currentMediaSource() || {} };
+    }
+
+    // Picture in picture, AirPlay, secondary subtitles, aspect ratio,
+    // brightness and playback speed are local-player features. Jellyfin Web
+    // calls this without checking that it exists (the subtitle menu threw).
+    supports() { return false; }
+
+    // The TV plays at normal speed only. Jellyfin Web's speed keys index into
+    // this list and threw on an empty one.
+    getSupportedPlaybackRates() { return [{ name: '1x', id: 1 }]; }
+
+    getSecondarySubtitleStreamIndex() { return -1; }
+    isShowingSubtitleOffsetEnabled() { return false; }
+
+    // Jellyfin Web's "change audio track" and "change subtitle track"
+    // commands (keyboard and remote control) call these for a remote player.
+    changeAudioStream() { this._cycleStream('Audio'); }
+    changeSubtitleStream() { this._cycleStream('Subtitle'); }
+
+    _cycleStream(type) {
+        const tracks = (this.currentMediaSource()?.MediaStreams || []).filter((s) => s.Type === type);
+        const current = type === 'Audio' ? this.getAudioStreamIndex() : this.getSubtitleStreamIndex();
+        // Subtitles cycle through "off" (-1) as well, as Jellyfin Web does.
+        const choices = (type === 'Subtitle' ? [-1] : []).concat(tracks.map((s) => s.Index));
+        if (choices.length < 2) return;
+        const next = choices[(choices.indexOf(current) + 1) % choices.length];
+        if (type === 'Audio') this.setAudioStreamIndex(next);
+        else this.setSubtitleStreamIndex(next);
+    }
+
+    // The receiver keeps its own queue: Desktop does not know what is next.
+    // Jellyfin Web's "up next" card asks near the end of an episode.
+    nextItem() { return Promise.reject(new Error('the receiver keeps the queue')); }
+    movePlaylistItem() { return Promise.resolve(); }
+
     getVolume() {
         const level = this._playState().VolumeLevel;
         return level == null ? 100 : level;
     }
 
     audioTracks() {
-        return (this._nowPlaying().MediaStreams || []).filter((s) => s.Type === 'Audio');
+        return (this.currentMediaSource()?.MediaStreams || []).filter((s) => s.Type === 'Audio');
     }
 
     subtitleTracks() {
-        return (this._nowPlaying().MediaStreams || []).filter((s) => s.Type === 'Subtitle');
+        return (this.currentMediaSource()?.MediaStreams || []).filter((s) => s.Type === 'Subtitle');
     }
 
     isPlaying(mediaType) {

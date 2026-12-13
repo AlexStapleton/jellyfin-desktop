@@ -124,6 +124,8 @@ class Receiver:
         self.playing = None
         self.position = 0
         self.paused = False
+        self.tracks = {}
+        self.repeat_mode = "RepeatNone"
 
     def send(self, source, namespace, payload):
         with self.lock:
@@ -213,6 +215,15 @@ class Receiver:
         elif command == "Seek" and self.playing:
             self.position = int(float(message["options"]["position"]) * 10_000_000)
             self.send(self.transport, APP_NS, {"type": "timeupdate", "data": self.state()})
+        elif command in ("SetAudioStreamIndex", "SetSubtitleStreamIndex") and self.playing:
+            # A real receiver restarts the stream with the new track and
+            # reports it in its state.
+            self.tracks[command[3:]] = int(message["options"]["index"])
+            self.send(self.transport, APP_NS, {"type": "playbackprogress", "data": self.state()})
+        elif command == "SetRepeatMode":
+            self.repeat_mode = message["options"]["RepeatMode"]
+            if self.playing:
+                self.send(self.transport, APP_NS, {"type": "repeatmodechange", "data": self.state()})
 
     def play(self, message):
         item_id = message["options"]["items"][0]["Id"]
@@ -233,6 +244,9 @@ class Receiver:
                                                            "ServerId", "ImageTags", "MediaStreams")}
         self.position = 0
         self.paused = False
+        streams = item.get("MediaStreams") or []
+        self.tracks = {"AudioStreamIndex": next((m["Index"] for m in streams if m.get("Type") == "Audio"), None),
+                       "SubtitleStreamIndex": -1}
         self.send(self.transport, APP_NS, {"type": "playbackstart", "data": self.state()})
 
     def state(self):
@@ -240,7 +254,8 @@ class Receiver:
             "ItemId": self.playing["Id"],
             "NowPlayingItem": self.playing,
             "PlayState": {"PositionTicks": self.position, "IsPaused": self.paused, "VolumeLevel": int(self.volume * 100),
-                          "IsMuted": self.muted, "CanSeek": True},
+                          "IsMuted": self.muted, "CanSeek": True, "RepeatMode": self.repeat_mode,
+                          **self.tracks},
         }
 
     def progress_loop(self):
@@ -248,8 +263,17 @@ class Receiver:
             time.sleep(1)
             if self.playing and not self.paused:
                 self.position += 10_000_000
+                runtime = self.playing.get("RunTimeTicks")
                 try:
-                    self.send(self.transport, APP_NS, {"type": "playbackprogress", "data": self.state()})
+                    if runtime and self.position >= runtime:
+                        # The end of the item: a real receiver reports a stop.
+                        self.position = runtime
+                        state = self.state()
+                        self.playing = None
+                        self.send(self.transport, APP_NS, {"type": "playbackstop", "data": state})
+                        self.log("ended")
+                    else:
+                        self.send(self.transport, APP_NS, {"type": "playbackprogress", "data": self.state()})
                 except OSError:
                     return
 

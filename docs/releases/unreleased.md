@@ -6,7 +6,13 @@ Jellyfin Desktop NEXT from the [AlexStapleton/jellyfin-desktop](https://github.c
 
 ## Changes
 
-- Casting: when playback is moved from Desktop to a TV with the cast button in the player, the player's timeline now follows the TV and "Ends at" shows a time. Before, the timeline stayed at 0 and "Ends at" read "Invalid Date", although the TV played and the controls worked. The Cast player was missing a function Jellyfin Web calls on every time update for a remote player (`playbackStartTime`), so each update failed, and the TV's state had no playback rate.
+- Casting: the video player screen now works after you move playback from Desktop to a TV with the cast button in the player. Before, the TV played and the basic controls worked, but on the PC:
+  - the timeline stayed at 0 and "Ends at" read "Invalid Date";
+  - the subtitle menu and the settings menu did not open;
+  - the chapter buttons were missing and the chapter keys (Page Up, Page Down) did nothing;
+  - these and the speed keys (`<`, `>`) caused script errors.
+
+  Now the timeline and "Ends at" follow the TV, the subtitle menu (including **Off**) and the settings menu's repeat mode reach the TV, and the chapter buttons and keys seek on the TV. The speed keys still have no effect, because the TV plays at normal speed only. The cause was functions Jellyfin Web calls on a remote player that Desktop's cast player did not have (`playbackStartTime`, `supports`, `currentItem`, `currentMediaSource` and a few more).
 
 ## Known issues
 

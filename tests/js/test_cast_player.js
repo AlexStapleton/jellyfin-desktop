@@ -31,7 +31,10 @@ function signal() {
 const Minions = {
     Id: 'item1', Name: 'Minions', Type: 'Movie', MediaType: 'Video', ServerId: 's',
     ImageTags: { Primary: 'p1' }, BackdropImageTags: ['b1'], RunTimeTicks: 54000000000,
-    MediaSources: [{ MediaStreams: [{ Type: 'Audio', Index: 1 }] }],
+    MediaSources: [{ MediaStreams: [{ Type: 'Audio', Index: 1 }, { Type: 'Audio', Index: 2 },
+        { Type: 'Subtitle', Index: 3 }] }],
+    Chapters: [{ StartPositionTicks: 0, Name: 'Start' }, { StartPositionTicks: 30000000000, Name: 'Heist' }],
+    Trickplay: { ms1: { 320: { Width: 320 } } },
 };
 
 // What the receiver sends for a playing item (getSenderReportingData).
@@ -145,7 +148,7 @@ const checks = {
         assert(!e.names().includes('playbackstop'), 'the answer is not a stop: ' + e.names());
         assert.strictEqual(e.player.getPlayerState().NowPlayingItem?.Name, 'Minions');
         assert.strictEqual(e.player.isPlayingVideo(), true);
-        assert.strictEqual(e.player.audioTracks().length, 1, 'streams known, so controls work');
+        assert.strictEqual(e.player.audioTracks().length, 2, 'streams known, so controls work');
         e.receive('playbackprogress', report(Minions, 2000));
         assert.strictEqual(e.events.at(-1).name, 'timeupdate');
         assert.strictEqual(e.player.currentTime(), 0.2);
@@ -226,7 +229,7 @@ const checks = {
         const nowPlaying = e.player.getPlayerState().NowPlayingItem;
         assert.strictEqual(nowPlaying.Name, 'Minions');
         assert.strictEqual(nowPlaying.ImageTags?.Primary, 'p1');
-        assert.strictEqual(e.player.audioTracks().length, 1);
+        assert.strictEqual(e.player.audioTracks().length, 2);
         assert.deepStrictEqual(e.itemRequests, ['item1'], 'fetched once');
     },
 
@@ -328,6 +331,83 @@ const checks = {
         assert.strictEqual(position, 90 * Second);
         assert.strictEqual(rate, 1);
         assert(Number.isFinite(endsAt(duration, position, rate).getTime()), 'Ends at is a date');
+    },
+
+    // The rest of Jellyfin Web's video player screen with a cast session
+    // (owner report, 2026-12-12): the subtitle menu, the settings menu, the
+    // chapter keys, the speed keys and the seek preview threw before.
+    async videoOsdMenus() {
+        const e = await playing();
+        await wait(10);
+        const p = e.player;
+        // The receiver reported the title, but chapters and media sources
+        // come only from the server: read once.
+        assert.deepStrictEqual(e.itemRequests, ['item1'], 'item read from the server once');
+        e.receive('playbackprogress', report(Minions, 90 * Second));
+        assert.deepStrictEqual(e.itemRequests, ['item1'], 'not again on progress');
+
+        // playbackManager.playerHasSecondarySubtitleSupport (subtitle menu).
+        assert.strictEqual(Boolean(p.supports('SecondarySubtitles')), false);
+        // playbackManager.currentMediaSource(player).RunTimeTicks (settings menu).
+        const source = p.currentMediaSource();
+        assert.strictEqual(source.RunTimeTicks, Minions.RunTimeTicks);
+        assert.strictEqual(source.Id, 'ms1', 'the receiver\'s media source id');
+        // playbackManager.currentItem(player).Chapters (chapter keys and buttons).
+        assert.strictEqual(p.currentItem().Chapters.length, 2);
+        assert.strictEqual(p.currentItem().Name, 'Minions');
+        // The player screen's seek preview reads player.streamInfo.mediaSource.Id.
+        assert.strictEqual(p.streamInfo.mediaSource.Id, 'ms1');
+        assert(p.getPlayerState().NowPlayingItem.Trickplay.ms1, 'trickplay info for the seek preview');
+        // increasePlaybackRate / decreasePlaybackRate index into this list.
+        const rates = p.getSupportedPlaybackRates();
+        assert(rates.some((r) => r.id === p.getPlaybackRate()), 'the current rate is in the list');
+        assert.strictEqual(p.getSecondarySubtitleStreamIndex(), -1);
+        assert.strictEqual(p.isShowingSubtitleOffsetEnabled(), false);
+        assert.deepStrictEqual(p.audioTracks().map((t) => t.Index), [1, 2]);
+        assert.deepStrictEqual(p.subtitleTracks().map((t) => t.Index), [3]);
+
+        // "Change audio track" and "change subtitle track" commands.
+        e.native.sent.length = 0;
+        p.changeAudioStream();
+        p.changeSubtitleStream();
+        await wait(10);
+        const sent = e.native.sent.map((m) => [m.command, m.options?.index]);
+        assert.deepStrictEqual(sent, [['SetAudioStreamIndex', 2], ['SetSubtitleStreamIndex', -1]]);
+
+        // "Up next" asks near the end of an episode: no answer, no throw.
+        await p.nextItem().then(() => assert.fail('no next item known'), () => {});
+        await p.movePlaylistItem('x', 1);
+
+        // Nothing playing: no item, but no throw either.
+        e.receive('playbackstop', report(Minions, 5390 * Second));
+        assert.strictEqual(p.currentItem(), null);
+        assert.strictEqual(p.currentMediaSource(), null);
+        assert.deepStrictEqual(p.streamInfo.mediaSource, {});
+    },
+
+    // Desktop starts the item: Jellyfin Web passes the full item, so the
+    // player screen gets chapters (its chapter buttons) and the seek preview
+    // at 'playbackstart', without reading the item from the server again.
+    async playbackStartHasChapters() {
+        const e = await playing();
+        await wait(10);
+        e.receive('playbackstop', report(Minions, 10 * Second));
+        const other = { ...Minions, Id: 'item2', Name: 'Despicable Me' };
+        e.native.sent.length = 0;
+        e.itemRequests.length = 0;
+        await e.player.play({ items: [other], serverId: 's' });
+        const sent = e.native.sent.find((m) => m.command === 'PlayNow');
+        assert.strictEqual(sent.options.items[0].Id, 'item2');
+        assert(!('MediaSources' in sent.options.items[0]) && !('Chapters' in sent.options.items[0]),
+            'only a reference goes to the TV');
+        e.receive('playbackstart', report(other, 0));
+        const start = e.events.filter((x) => x.name === 'playbackstart').at(-1).state;
+        assert.strictEqual(start.NowPlayingItem.Chapters?.length, 2, 'chapters at playbackstart');
+        assert(start.NowPlayingItem.Trickplay?.ms1, 'trickplay at playbackstart');
+        assert.strictEqual(start.PlayState.RepeatMode, 'RepeatNone', 'repeat mode for the settings menu');
+        assert.strictEqual(e.player.getRepeatMode(), 'RepeatNone');
+        await wait(10);
+        assert.deepStrictEqual(e.itemRequests, [], 'no server read');
     },
 
     // An older Jellyfin Web without confirm(): no question, no error.

@@ -77,7 +77,9 @@ accepts the Cast channel, pretends to run the Jellyfin receiver, and checks
 every relayed command for the fields the real receiver requires. For
 `PlayNow` it fetches the item from the server address with the token it was
 sent, like the real receiver's first request, then reports playback start and
-progress. It writes one JSON line per event and never prints the token.
+progress. It acts on pause, seek, audio and subtitle track, repeat mode and
+volume and reports the result in its state, and reports a stop when the item
+reaches its end. It writes one JSON line per event and never prints the token.
 
 `smoke-cast.py` starts Desktop with a temporary profile, signs in, casts a
 movie to the fake receiver from Jellyfin Web's **Play On** menu, pauses, and
@@ -97,6 +99,21 @@ Use an address the server can be reached from and that is not loopback: the
 sender only queries multicast-capable interfaces. In a container without a
 GPU or sandbox support, also set `QTWEBENGINE_CHROMIUM_FLAGS="--no-sandbox --disable-gpu"`
 and `QT_QPA_PLATFORM=xcb`.
+
+`smoke-cast-osd.py` covers the video player screen. It plays the first movie
+on Desktop, moves it to the fake receiver with the cast button in the player
+screen (which stays open), and then uses that screen: the timeline and
+**Ends at**, pause, the seek bar, rewind and fast forward, the chapter
+buttons, the audio and subtitle menus (a track and **Off**), the settings
+menu's repeat mode, volume, mute, and the space, arrow, `m`, `<`, `>`,
+Page Up and Page Down keys. It fails on any script error in the page and when
+a control does not reach the receiver. The movie needs at least two audio
+tracks, a subtitle track and two chapters. It takes the same arguments as
+`smoke-cast.py`:
+
+```bash
+xvfb-run -a /tmp/castenv/bin/python dev/cast/smoke-cast-osd.py build/src/jellyfin-desktop --url http://127.0.0.1:8096/ --username <user> --events /tmp/cast-events.jsonl
+```
 
 With `--namespace-delay 3` the fake receiver lists the launched app for three
 seconds before the app reports its `urn:x-cast:com.connectsdk` namespace, and
