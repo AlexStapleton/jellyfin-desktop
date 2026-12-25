@@ -486,6 +486,11 @@
             if (dlg && backdropUrl) {
                 dlg.style.backgroundImage = `url('${backdropUrl}')`;
             }
+            // The player is not destroyed when playback ends with a next item
+            // queued (e.g. autoplay disabled), so removeMediaDialog() never runs.
+            // Re-enable page scrolling here; createMediaElement() disables it
+            // again when the next item starts.
+            document.body.classList.remove('hide-scroll');
 
             this.events.trigger(this, 'stopped', [stopInfo]);
 
