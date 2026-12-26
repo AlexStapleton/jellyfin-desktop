@@ -17,7 +17,7 @@
 
 set -euo pipefail
 
-ALL_SCENARIOS=(connect sso reset updates loadfail)
+ALL_SCENARIOS=(connect sso reset updates loadfail windowsize raise webflags)
 
 APP="${1:?usage: connect_smoke.sh <path-to-jellyfin-desktop> [scenario...]}"
 shift
@@ -171,6 +171,23 @@ check_no_external_open() {
   fi
 }
 
+# Print what every thread of the app is doing, to tell a frozen app from a slow
+# one. Needs gdb, and sudo where attaching to other processes is restricted.
+dump_stacks() {
+  local as_root=()
+  if ! command -v gdb > /dev/null; then
+    log "gdb not found; no thread stacks"
+    return 0
+  fi
+  if ((EUID != 0)) && sudo -n true 2>/dev/null; then
+    as_root=(sudo -n)
+  fi
+  echo "----- app threads -----"
+  "${as_root[@]}" timeout -k 5 60 gdb -p "$APP_PID" -batch \
+    -ex "set debuginfod enabled off" -ex "thread apply all backtrace 25" 2>&1 |
+    grep -E '^(Thread|#)|ptrace' || true
+}
+
 # wait_for_log <fixed string>: waits up to $TIMEOUT s for the line, failing
 # early if the app exits or something is sent to the system browser.
 wait_for_log() {
@@ -188,6 +205,7 @@ wait_for_log() {
     sleep 0.5
   done
   log "FAIL: timed out after ${TIMEOUT}s waiting for: $text"
+  dump_stacks
   return 1
 }
 
@@ -361,6 +379,145 @@ scenario_loadfail() {
   fi
   check_no_external_open
   stop_app
+}
+
+# A saved window size survives a launch in which the user does not resize the
+# window. It used to be deleted, so the next launch came up at the default size.
+scenario_windowsize() {
+  local storage saved
+  new_config windowsize "$SERVER_URL"
+  storage="$(find "$CONFIG_DIR" -name storage.json -type f | head -n 1)"
+  if [[ -z "$storage" ]]; then
+    log "FAIL: the first run wrote no storage.json under $CONFIG_DIR"
+    return 1
+  fi
+  # The keys carry the screen size; take their prefix from the app's log.
+  local prefix
+  prefix="$(sed -n 's/.*loadGeometry: sizeWidthKey= "\(.*\)Width".*/\1/p' "$APP_LOG" | head -n 1)"
+  [[ -n "$prefix" ]] || { log "FAIL: no window size key in the log"; return 1; }
+  python3 -I - "$storage" "$prefix" <<'PY'
+import json, sys
+path, prefix = sys.argv[1], sys.argv[2]
+with open(path) as f:
+    conf = json.load(f)
+state = conf.setdefault("sections", {}).setdefault("state", {})
+state[prefix + "Width"], state[prefix + "Height"] = 1000, 640
+with open(path, "w") as f:
+    json.dump(conf, f, indent=4)
+PY
+  start_app "$WORK/windowsize/app.log" --log-level debug
+  wait_for_log "loadGeometryRect: read width= 1000 height= 640"
+  wait_for_log "SMOKE-PAGE-LOADED"
+  # The app saves its window state when it quits.
+  stop_app
+  saved="$(python3 -I -c 'import json,sys; s=json.load(open(sys.argv[1]))["sections"]["state"]; print(s.get(sys.argv[2]+"Width"), s.get(sys.argv[2]+"Height"))' "$storage" "$prefix")"
+  log "saved size after an untouched launch: $saved"
+  if [[ "$saved" != "1000 640" ]]; then
+    log "FAIL: the saved window size was lost"
+    return 1
+  fi
+}
+
+# Starting the app again while it is fullscreen raises the running window and
+# keeps it fullscreen.
+scenario_raise() {
+  new_config raise "$SERVER_URL"
+  start_app "$WORK/raise/app.log" --log-level debug --fullscreen
+  wait_for_log "SMOKE-PAGE-LOADED"
+  # The second launch hands over to the running app and exits.
+  if ! timeout "$TIMEOUT" "$APP" --config-dir "$CONFIG_DIR" > "$WORK/raise/second.log" 2>&1; then
+    log "FAIL: the second launch did not hand over to the running app"
+    return 1
+  fi
+  sleep 2
+  # The app goes fullscreen before it logs visibility changes, so leaving
+  # fullscreen is the first change it would log.
+  if grep "onVisibilityChanged: visibility= QWindow::Windowed" "$APP_LOG"; then
+    log "FAIL: the second launch took the window out of fullscreen"
+    return 1
+  fi
+  stop_app
+}
+
+# Record the Chromium flags the app starts its web engine with: a wrapper
+# around the engine's helper program writes them to $1. (/proc/<pid>/environ does
+# not work: the helpers overwrite it with their process title.)
+record_chromium_flags() {
+  local pid helper
+  start_app "$WORK/helper.log" --log-level debug
+  wait_for_log "SMOKE-PAGE-LOADED"
+  pid="$(pgrep -g "$APP_PID" QtWebEngine | head -n 1)"
+  helper="$(readlink "/proc/$pid/exe")"
+  stop_app
+  cat > "$WORK/bin/webengine-helper" <<EOF
+#!/bin/sh
+printf '%s\\n' "\$QTWEBENGINE_CHROMIUM_FLAGS" >> "$1"
+exec "$helper" "\$@"
+EOF
+  chmod +x "$WORK/bin/webengine-helper"
+  export QTWEBENGINEPROCESS_PATH="$WORK/bin/webengine-helper"
+}
+
+# set_main <JSON object>: merge settings into the saved config's main section;
+# null removes a setting, as if it had never been saved.
+set_main() {
+  python3 -I - "$(find "$CONFIG_DIR" -name jellyfin-desktop.conf -type f | head -n 1)" "$1" <<'PY'
+import json, sys
+with open(sys.argv[1]) as f:
+    conf = json.load(f)
+main = conf["sections"]["main"]
+main.update(json.loads(sys.argv[2]))
+for key in [k for k, v in main.items() if v is None]:
+    del main[key]
+with open(sys.argv[1], "w") as f:
+    json.dump(conf, f, indent=4)
+PY
+}
+
+# expect_flags <settings JSON> <GPU and zoom flags the app must add, in order>
+expect_flags() {
+  local flags got deadline=$((SECONDS + TIMEOUT))
+  set_main "$1"
+  : > "$WORK/webflags/flags"
+  start_app "$WORK/webflags/app.log" --log-level debug
+  # Only this run's output: the profile's log files also hold earlier runs.
+  until grep -q "SMOKE-PAGE-LOADED" "$APP_LOG"; do
+    if ((SECONDS >= deadline)); then
+      log "FAIL: the page did not load with $1"
+      return 1
+    fi
+    sleep 0.5
+  done
+  stop_app
+  flags="$(head -n 1 "$WORK/webflags/flags")"
+  if [[ "$flags" != *" $QTWEBENGINE_CHROMIUM_FLAGS" ]]; then
+    log "FAIL: the user's flags are not last: $flags"
+    return 1
+  fi
+  # Leave out the flags this test itself put in the environment.
+  got="$(grep -oE -- '--((en|dis)able-gpu[a-z-]*|disable-pinch)' <<< "${flags% "$QTWEBENGINE_CHROMIUM_FLAGS"}" | paste -sd' ' || true)"
+  log "$1 -> ${got:-no flags}"
+  if [[ "$got" != "$2" ]]; then
+    log "FAIL: expected: ${2:-no flags}"
+    return 1
+  fi
+}
+
+# Client Settings' GPU settings for the web interface become Chromium flags;
+# their defaults add none, also when they are not in the config yet (the first
+# launch, or the first after an upgrade). The same goes for Allow Browser Zoom,
+# which used to turn pinch-to-zoom off for such a launch.
+scenario_webflags() {
+  new_config webflags "$SERVER_URL"
+  record_chromium_flags "$WORK/webflags/flags"
+  expect_flags '{"webGpuAcceleration": null, "webGpuCompositing": null, "webGpuRasterization": null, "allowBrowserZoom": null}' ''
+  expect_flags '{}' ''
+  expect_flags '{"webGpuCompositing": false, "webGpuRasterization": "disabled"}' \
+    '--disable-gpu-rasterization --disable-gpu-compositing'
+  expect_flags '{"webGpuAcceleration": false}' '--disable-gpu'
+  expect_flags '{"webGpuAcceleration": true, "webGpuCompositing": true, "webGpuRasterization": "default", "allowBrowserZoom": false}' \
+    '--disable-pinch'
+  expect_flags '{"allowBrowserZoom": true}' ''
 }
 
 # --- main ------------------------------------------------------------------

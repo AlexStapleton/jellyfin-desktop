@@ -25,6 +25,8 @@ jobs:
         sudo apt-get update
         sudo apt-get build-dep --yes --no-install-recommends ./
         sudo apt-get install --yes --no-install-recommends ninja-build lcov
+        # The smoke test prints the app's thread stacks with gdb when it hangs.
+        sudo apt-get install --yes --no-install-recommends gdb
         # Runtime pieces for the smoke test (tests/smoke): Xvfb with Mesa's
         # software OpenGL, the xcb platform plugin, QtWebEngineProcess and
         # the QML modules the app imports (debian/control's Depends).

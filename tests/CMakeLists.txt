@@ -72,6 +72,10 @@ if(NODE_EXECUTABLE)
   add_test(NAME test_input_plugin_js
     COMMAND ${NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/js/test_input_plugin.js
             ${CMAKE_SOURCE_DIR}/native/inputPlugin.js)
+  # The device profile's HDR and Dolby Vision conditions (native/nativeshell.js).
+  add_test(NAME test_device_profile_js
+    COMMAND ${NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/js/test_device_profile.js
+            ${CMAKE_SOURCE_DIR}/native/nativeshell.js)
 else()
   message(STATUS "node not found; the JavaScript tests are not added")
 endif()
@@ -87,7 +91,7 @@ if(UNIX AND NOT APPLE)
       COMMAND ${XVFB_RUN} -a -s "-screen 0 1280x800x24"
               ${CMAKE_CURRENT_SOURCE_DIR}/smoke/connect_smoke.sh $<TARGET_FILE:${MAIN_TARGET}>)
     set_tests_properties(smoke_connect PROPERTIES
-      TIMEOUT 240
+      TIMEOUT 420
       LABELS smoke
       ENVIRONMENT "QTWEBENGINE_DISABLE_SANDBOX=1;QTWEBENGINE_CHROMIUM_FLAGS=--disable-gpu;LIBGL_ALWAYS_SOFTWARE=1")
   else()

@@ -5,21 +5,24 @@ Jellyfin desktop client built with Qt WebEngine and [libmpv](https://github.com/
 ![Screenshot of Jellyfin Desktop](screenshots/video_player.png)
 
 ## Downloads
-- [Flathub (Linux)](https://flathub.org/apps/details/org.jellyfin.JellyfinDesktop)
+This is the [AlexStapleton/jellyfin-desktop](https://github.com/AlexStapleton/jellyfin-desktop) fork.
+
+- [Latest release (Windows x64 installer and portable ZIP)](https://github.com/AlexStapleton/jellyfin-desktop/releases/latest)
+
+The original project's builds are at [jellyfin/jellyfin-desktop](https://github.com/jellyfin/jellyfin-desktop) and on [Flathub](https://flathub.org/apps/details/org.jellyfin.JellyfinDesktop). They do not have this fork's changes.
 
 ### Development Builds
 Built from the latest commit on `master`.
 
 #### macOS
-- [Apple Silicon](https://nightly.link/jellyfin/jellyfin-desktop/workflows/build-macos/master/macos-arm64.zip)
-- [Intel](https://nightly.link/jellyfin/jellyfin-desktop/workflows/build-macos/master/macos-x86_64.zip)
+- [Apple Silicon](https://nightly.link/AlexStapleton/jellyfin-desktop/workflows/build-macos/master/macos-arm64.zip)
 
 #### Windows
-- [x64 Installer](https://nightly.link/jellyfin/jellyfin-desktop/workflows/build-windows/master/windows-x64-installer.zip)
-- [x64 Portable](https://nightly.link/jellyfin/jellyfin-desktop/workflows/build-windows/master/windows-x64-portable.zip)
+- [x64 Installer](https://nightly.link/AlexStapleton/jellyfin-desktop/workflows/build-windows/master/windows-x64-installer.zip)
+- [x64 Portable](https://nightly.link/AlexStapleton/jellyfin-desktop/workflows/build-windows/master/windows-x64-portable.zip)
 
 #### Linux
-- [AppImage (x86_64)](https://nightly.link/jellyfin/jellyfin-desktop/workflows/build-appimage/master/linux-appimage-x86_64.zip)
+- [AppImage (x86_64)](https://nightly.link/AlexStapleton/jellyfin-desktop/workflows/build-appimage/master/linux-appimage-x86_64.zip)
 
 ## Building
 See [dev/](dev/) for platform-specific build instructions.
