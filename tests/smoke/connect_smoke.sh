@@ -17,7 +17,7 @@
 
 set -euo pipefail
 
-ALL_SCENARIOS=(connect sso reset updates loadfail windowsize raise webgpu)
+ALL_SCENARIOS=(connect sso reset updates loadfail windowsize raise webflags)
 
 APP="${1:?usage: connect_smoke.sh <path-to-jellyfin-desktop> [scenario...]}"
 shift
@@ -440,24 +440,28 @@ EOF
   export QTWEBENGINEPROCESS_PATH="$WORK/bin/webengine-helper"
 }
 
-# set_main <JSON object>: merge settings into the saved config's main section.
+# set_main <JSON object>: merge settings into the saved config's main section;
+# null removes a setting, as if it had never been saved.
 set_main() {
   python3 -I - "$(find "$CONFIG_DIR" -name jellyfin-desktop.conf -type f | head -n 1)" "$1" <<'PY'
 import json, sys
 with open(sys.argv[1]) as f:
     conf = json.load(f)
-conf["sections"]["main"].update(json.loads(sys.argv[2]))
+main = conf["sections"]["main"]
+main.update(json.loads(sys.argv[2]))
+for key in [k for k, v in main.items() if v is None]:
+    del main[key]
 with open(sys.argv[1], "w") as f:
     json.dump(conf, f, indent=4)
 PY
 }
 
-# expect_flags <settings JSON> <GPU flags the app must add, in order>
+# expect_flags <settings JSON> <GPU and zoom flags the app must add, in order>
 expect_flags() {
   local flags got deadline=$((SECONDS + TIMEOUT))
   set_main "$1"
-  : > "$WORK/webgpu/flags"
-  start_app "$WORK/webgpu/app.log" --log-level debug
+  : > "$WORK/webflags/flags"
+  start_app "$WORK/webflags/app.log" --log-level debug
   # Only this run's output: the profile's log files also hold earlier runs.
   until grep -q "SMOKE-PAGE-LOADED" "$APP_LOG"; do
     if ((SECONDS >= deadline)); then
@@ -467,29 +471,35 @@ expect_flags() {
     sleep 0.5
   done
   stop_app
-  flags="$(head -n 1 "$WORK/webgpu/flags")"
+  flags="$(head -n 1 "$WORK/webflags/flags")"
   if [[ "$flags" != *" $QTWEBENGINE_CHROMIUM_FLAGS" ]]; then
     log "FAIL: the user's flags are not last: $flags"
     return 1
   fi
   # Leave out the flags this test itself put in the environment.
-  got="$(grep -oE -- '--(en|dis)able-gpu[a-z-]*' <<< "${flags% "$QTWEBENGINE_CHROMIUM_FLAGS"}" | paste -sd' ' || true)"
-  log "$1 -> ${got:-no GPU flags}"
+  got="$(grep -oE -- '--((en|dis)able-gpu[a-z-]*|disable-pinch)' <<< "${flags% "$QTWEBENGINE_CHROMIUM_FLAGS"}" | paste -sd' ' || true)"
+  log "$1 -> ${got:-no flags}"
   if [[ "$got" != "$2" ]]; then
-    log "FAIL: expected: ${2:-no GPU flags}"
+    log "FAIL: expected: ${2:-no flags}"
     return 1
   fi
 }
 
 # Client Settings' GPU settings for the web interface become Chromium flags;
-# settings that were never changed add none.
-scenario_webgpu() {
-  new_config webgpu "$SERVER_URL"
-  record_chromium_flags "$WORK/webgpu/flags"
+# their defaults add none, also when they are not in the config yet (the first
+# launch, or the first after an upgrade). The same goes for Allow Browser Zoom,
+# which used to turn pinch-to-zoom off for such a launch.
+scenario_webflags() {
+  new_config webflags "$SERVER_URL"
+  record_chromium_flags "$WORK/webflags/flags"
+  expect_flags '{"webGpuAcceleration": null, "webGpuCompositing": null, "webGpuRasterization": null, "allowBrowserZoom": null}' ''
   expect_flags '{}' ''
   expect_flags '{"webGpuCompositing": false, "webGpuRasterization": "disabled"}' \
     '--disable-gpu-rasterization --disable-gpu-compositing'
   expect_flags '{"webGpuAcceleration": false}' '--disable-gpu'
+  expect_flags '{"webGpuAcceleration": true, "webGpuCompositing": true, "webGpuRasterization": "default", "allowBrowserZoom": false}' \
+    '--disable-pinch'
+  expect_flags '{"allowBrowserZoom": true}' ''
 }
 
 # --- main ------------------------------------------------------------------
