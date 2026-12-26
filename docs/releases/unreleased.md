@@ -15,6 +15,12 @@ Six changes from the original Jellyfin Desktop (upstream), with their authors' c
 - **New GPU settings for the web interface** in Client Settings: GPU Acceleration, GPU Compositing and GPU Rasterization, for graphics glitches or high memory use. The defaults change nothing; a change needs a restart. The `--disable-gpu` command line option, which did nothing before, now works. (upstream #1362)
 - **macOS: window tiling** shortcuts and the Move & Resize menu work on macOS 15 and later. (upstream #1244)
 
+Fixes of this fork:
+
+- **A maximized or fullscreen window stays that way** when it comes back from the Windows tray, or when it was minimized and the app is opened again. Before, it came back at its normal size.
+- **Pinch-to-zoom works on the very first launch.** It was off until the app was started a second time.
+- The README's download links lead to this fork's builds. They led to upstream's, and some no longer worked.
+
 ## Known issues
 
 ## What was tested
