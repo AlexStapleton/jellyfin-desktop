@@ -17,7 +17,7 @@
 
 set -euo pipefail
 
-ALL_SCENARIOS=(connect sso reset updates loadfail)
+ALL_SCENARIOS=(connect sso reset updates loadfail windowsize raise webgpu)
 
 APP="${1:?usage: connect_smoke.sh <path-to-jellyfin-desktop> [scenario...]}"
 shift
@@ -361,6 +361,135 @@ scenario_loadfail() {
   fi
   check_no_external_open
   stop_app
+}
+
+# A saved window size survives a launch in which the user does not resize the
+# window. It used to be deleted, so the next launch came up at the default size.
+scenario_windowsize() {
+  local storage saved
+  new_config windowsize "$SERVER_URL"
+  storage="$(find "$CONFIG_DIR" -name storage.json -type f | head -n 1)"
+  if [[ -z "$storage" ]]; then
+    log "FAIL: the first run wrote no storage.json under $CONFIG_DIR"
+    return 1
+  fi
+  # The keys carry the screen size; take their prefix from the app's log.
+  local prefix
+  prefix="$(sed -n 's/.*loadGeometry: sizeWidthKey= "\(.*\)Width".*/\1/p' "$APP_LOG" | head -n 1)"
+  [[ -n "$prefix" ]] || { log "FAIL: no window size key in the log"; return 1; }
+  python3 -I - "$storage" "$prefix" <<'PY'
+import json, sys
+path, prefix = sys.argv[1], sys.argv[2]
+with open(path) as f:
+    conf = json.load(f)
+state = conf.setdefault("sections", {}).setdefault("state", {})
+state[prefix + "Width"], state[prefix + "Height"] = 1000, 640
+with open(path, "w") as f:
+    json.dump(conf, f, indent=4)
+PY
+  start_app "$WORK/windowsize/app.log" --log-level debug
+  wait_for_log "loadGeometryRect: read width= 1000 height= 640"
+  wait_for_log "SMOKE-PAGE-LOADED"
+  # The app saves its window state when it quits.
+  stop_app
+  saved="$(python3 -I -c 'import json,sys; s=json.load(open(sys.argv[1]))["sections"]["state"]; print(s.get(sys.argv[2]+"Width"), s.get(sys.argv[2]+"Height"))' "$storage" "$prefix")"
+  log "saved size after an untouched launch: $saved"
+  if [[ "$saved" != "1000 640" ]]; then
+    log "FAIL: the saved window size was lost"
+    return 1
+  fi
+}
+
+# Starting the app again while it is fullscreen raises the running window and
+# keeps it fullscreen.
+scenario_raise() {
+  new_config raise "$SERVER_URL"
+  start_app "$WORK/raise/app.log" --log-level debug --fullscreen
+  wait_for_log "SMOKE-PAGE-LOADED"
+  # The second launch hands over to the running app and exits.
+  if ! timeout "$TIMEOUT" "$APP" --config-dir "$CONFIG_DIR" > "$WORK/raise/second.log" 2>&1; then
+    log "FAIL: the second launch did not hand over to the running app"
+    return 1
+  fi
+  sleep 2
+  # The app goes fullscreen before it logs visibility changes, so leaving
+  # fullscreen is the first change it would log.
+  if grep "onVisibilityChanged: visibility= QWindow::Windowed" "$APP_LOG"; then
+    log "FAIL: the second launch took the window out of fullscreen"
+    return 1
+  fi
+  stop_app
+}
+
+# Record the Chromium flags the app starts its web engine with: a wrapper
+# around the engine's helper program writes them to $1. (/proc/<pid>/environ does
+# not work: the helpers overwrite it with their process title.)
+record_chromium_flags() {
+  local pid helper
+  start_app "$WORK/helper.log" --log-level debug
+  wait_for_log "SMOKE-PAGE-LOADED"
+  pid="$(pgrep -g "$APP_PID" QtWebEngine | head -n 1)"
+  helper="$(readlink "/proc/$pid/exe")"
+  stop_app
+  cat > "$WORK/bin/webengine-helper" <<EOF
+#!/bin/sh
+printf '%s\\n' "\$QTWEBENGINE_CHROMIUM_FLAGS" >> "$1"
+exec "$helper" "\$@"
+EOF
+  chmod +x "$WORK/bin/webengine-helper"
+  export QTWEBENGINEPROCESS_PATH="$WORK/bin/webengine-helper"
+}
+
+# set_main <JSON object>: merge settings into the saved config's main section.
+set_main() {
+  python3 -I - "$(find "$CONFIG_DIR" -name jellyfin-desktop.conf -type f | head -n 1)" "$1" <<'PY'
+import json, sys
+with open(sys.argv[1]) as f:
+    conf = json.load(f)
+conf["sections"]["main"].update(json.loads(sys.argv[2]))
+with open(sys.argv[1], "w") as f:
+    json.dump(conf, f, indent=4)
+PY
+}
+
+# expect_flags <settings JSON> <GPU flags the app must add, in order>
+expect_flags() {
+  local flags got deadline=$((SECONDS + TIMEOUT))
+  set_main "$1"
+  : > "$WORK/webgpu/flags"
+  start_app "$WORK/webgpu/app.log" --log-level debug
+  # Only this run's output: the profile's log files also hold earlier runs.
+  until grep -q "SMOKE-PAGE-LOADED" "$APP_LOG"; do
+    if ((SECONDS >= deadline)); then
+      log "FAIL: the page did not load with $1"
+      return 1
+    fi
+    sleep 0.5
+  done
+  stop_app
+  flags="$(head -n 1 "$WORK/webgpu/flags")"
+  if [[ "$flags" != *" $QTWEBENGINE_CHROMIUM_FLAGS" ]]; then
+    log "FAIL: the user's flags are not last: $flags"
+    return 1
+  fi
+  # Leave out the flags this test itself put in the environment.
+  got="$(grep -oE -- '--(en|dis)able-gpu[a-z-]*' <<< "${flags% "$QTWEBENGINE_CHROMIUM_FLAGS"}" | paste -sd' ' || true)"
+  log "$1 -> ${got:-no GPU flags}"
+  if [[ "$got" != "$2" ]]; then
+    log "FAIL: expected: ${2:-no GPU flags}"
+    return 1
+  fi
+}
+
+# Client Settings' GPU settings for the web interface become Chromium flags;
+# settings that were never changed add none.
+scenario_webgpu() {
+  new_config webgpu "$SERVER_URL"
+  record_chromium_flags "$WORK/webgpu/flags"
+  expect_flags '{}' ''
+  expect_flags '{"webGpuCompositing": false, "webGpuRasterization": "disabled"}' \
+    '--disable-gpu-rasterization --disable-gpu-compositing'
+  expect_flags '{"webGpuAcceleration": false}' '--disable-gpu'
 }
 
 # --- main ------------------------------------------------------------------
