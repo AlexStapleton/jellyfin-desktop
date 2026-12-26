@@ -20,6 +20,10 @@
 #include <QOpenGLContext>
 #include <QOpenGLFunctions>
 
+#ifdef Q_OS_WIN
+#include <QtGui/qpa/qplatformwindow_p.h>
+#endif
+
 
 ///////////////////////////////////////////////////////////////////////////////////////////////////
 WindowManager& WindowManager::Get()
@@ -65,6 +69,21 @@ void WindowManager::initializeWindow(QQuickWindow* window)
     qCritical() << "WindowManager: Failed to get main window";
     return;
   }
+
+#ifdef Q_OS_MAC
+  OSXUtils::SetupWindowMenu();
+#endif
+
+#ifdef Q_OS_WIN
+  // Windows 11 with Advanced Color (HDR or Auto Color Management): a
+  // borderless OpenGL window that exactly matches the monitor rectangle can
+  // make DWM and the Intel GL driver reconfigure the display in a loop,
+  // flashing the screen every 1-2 seconds. Qt's documented workaround keeps
+  // a 1px border in fullscreen so the window no longer matches the monitor
+  // rect exactly. See issue #1370.
+  if (auto *nativeWindow = window->nativeInterface<QNativeInterface::Private::QWindowsWindow>())
+    nativeWindow->setHasBorderInFullScreen(true);
+#endif
 
   // Initialize components that need window reference
   PlayerComponent::Get().setWindow(m_window);
@@ -322,14 +341,18 @@ void WindowManager::raiseWindow()
   if (!m_window)
     return;
 
-  // Restore from minimized state if needed
-  if (m_window->windowState() & Qt::WindowMinimized)
-    m_window->setWindowState(static_cast<Qt::WindowState>(m_window->windowState() & ~Qt::WindowMinimized));
+  // Restore from minimized state if needed. windowStates(), not windowState(): a
+  // minimized window can also be maximized or fullscreen, and must come back as such.
+  if (m_window->windowStates() & Qt::WindowMinimized)
+    m_window->setWindowStates(m_window->windowStates() & ~Qt::WindowMinimized);
 
   // Raise and request activation
   // Note: Wayland blocks requestActivate() for security (prevents focus stealing)
   // On Wayland, window will be raised but user must click to activate
-  m_window->show();
+  // Not show(): on desktop systems that means showNormal(), which leaves fullscreen
+  // and un-maximizes, also when the window comes back from the tray.
+  if (!m_window->isVisible())
+    m_window->setVisible(true);
   m_window->raise();
   m_window->requestActivate();
 }
@@ -545,6 +568,11 @@ void WindowManager::loadGeometry()
   QRect rect = loadGeometryRect();
   qDebug() << "loadGeometry: loadGeometryRect returned" << rect;
 
+  // Remember whether we are restoring a size the user saved, or falling back to the
+  // default. saveWindowSize() only drops the saved keys when the window is still at
+  // the untouched default size, so a restored size must never count as "unchanged".
+  const bool restoredSavedSize = rect.isValid() && fitsInScreens(rect);
+
   // Validate geometry fits in available screens
   if (!fitsInScreens(rect))
   {
@@ -589,8 +617,10 @@ void WindowManager::loadGeometry()
   m_window->resize(rect.size());
   m_windowedGeometry = rect;
 
-  // Store initial size for tracking if user changed it
-  m_initialSize = rect.size();
+  // Store the default size so saveWindowSize() can tell whether the user ever changed
+  // it. When a saved size was restored there is no "untouched default" to compare
+  // against, so leave it invalid; the saved size then always stays saved.
+  m_initialSize = restoredSavedSize ? QSize() : rect.size();
   QScreen* primary = QGuiApplication::primaryScreen();
   if (primary)
     m_initialScreenSize = primary->geometry().size();
@@ -660,10 +690,11 @@ void WindowManager::saveWindowSize()
     QSize size = m_window->size();
     m_windowedGeometry.setSize(size);
 
-    // Check if size changed from initial (revert if unchanged)
+    // Revert to default only if the window still has the untouched default size it was
+    // created with (m_initialSize is invalid when a saved size was restored instead).
     QScreen* primary = QGuiApplication::primaryScreen();
     QSize currentScreenSize = primary ? primary->geometry().size() : QSize();
-    bool sizeUnchanged = (size == m_initialSize && currentScreenSize == m_initialScreenSize);
+    bool sizeUnchanged = (m_initialSize.isValid() && size == m_initialSize && currentScreenSize == m_initialScreenSize);
 
     if (sizeUnchanged)
     {

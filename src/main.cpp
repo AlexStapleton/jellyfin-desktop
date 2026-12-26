@@ -445,9 +445,15 @@ int main(int argc, char *argv[])
     // Disable QtWebEngine's automatic MPRIS registration - we handle it ourselves
     chromiumFlags << "--disable-features=MediaSessionService,HardwareMediaKeyHandling";
 #endif
+    // Settings that were never saved read as JSON null, so they get their default here.
+    auto readBoolSetting = [](const char* key, bool defaultValue)
+    {
+      QVariant value = SettingsComponent::readPreinitValue(SETTINGS_SECTION_MAIN, key);
+      return value.typeId() == QMetaType::Bool ? value.toBool() : defaultValue;
+    };
+
     // Disable pinch-to-zoom if browser zoom is not allowed
-    QVariant allowZoom = SettingsComponent::readPreinitValue(SETTINGS_SECTION_MAIN, "allowBrowserZoom");
-    if (allowZoom.isValid() && !allowZoom.toBool())
+    if (!readBoolSetting("allowBrowserZoom", true))
       chromiumFlags << "--disable-pinch";
 
     if (parser.isSet("ignore-certificate-errors"))
@@ -469,6 +475,21 @@ int main(int argc, char *argv[])
                          .arg(primary).arg(available);
     }
 #endif
+
+    // GPU use of the web interface
+    bool webGpu = readBoolSetting("webGpuAcceleration", true) && !parser.isSet("disable-gpu");
+    if (!webGpu)
+      chromiumFlags << "--disable-gpu";
+
+    QVariant gpuRasterizationValue = SettingsComponent::readPreinitValue(SETTINGS_SECTION_MAIN, "webGpuRasterization");
+    QString gpuRasterization = gpuRasterizationValue.typeId() == QMetaType::QString ? gpuRasterizationValue.toString() : "default";
+    if (webGpu && gpuRasterization == "enabled")
+      chromiumFlags << "--enable-gpu-rasterization";
+    else if (webGpu && gpuRasterization == "disabled")
+      chromiumFlags << "--disable-gpu-rasterization";
+
+    if (webGpu && !readBoolSetting("webGpuCompositing", true))
+      chromiumFlags << "--disable-gpu-compositing";
 
     if (!chromiumFlags.isEmpty())
     {

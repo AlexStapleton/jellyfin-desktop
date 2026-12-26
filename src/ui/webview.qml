@@ -64,9 +64,8 @@ Window
   }
 
   function restoreWindow() {
-    mainWindow.show()
-    mainWindow.raise()
-    mainWindow.requestActivate()
+    // Keeps a maximized or fullscreen window that way, unlike mainWindow.show().
+    components.window.raiseWindow()
   }
 
   function runWebAction(action)
