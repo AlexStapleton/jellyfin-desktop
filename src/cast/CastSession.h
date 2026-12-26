@@ -48,6 +48,9 @@ public:
   bool wasConnected() const { return m_everConnected; }
   QString sessionId() const { return m_sessionId; }
   QString appId() const { return m_appId; }
+  // True when this session launched the receiver app; false when it joined one
+  // that was already running.
+  bool wasLaunched() const { return m_launchRequested; }
 
   // After ended(): true when the connection was lost (network, socket error,
   // silence) while the receiver app may still be running, so rejoining it can

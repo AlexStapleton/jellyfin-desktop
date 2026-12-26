@@ -31,6 +31,14 @@ const DeviceStateWaitMs = 10000;
 const ResumeMinTicks = 60 * 10000000;
 const ResumeEndMarginTicks = 3 * 60 * 10000000;
 const ResumeRewindTicks = 10 * 10000000;
+// Cast diagnosis. After a play command the TV contacts the server itself; when
+// it cannot, the Jellyfin receiver stays on "Ready to cast" and reports
+// nothing. It must have checked in with the server ReachCheckMs after the
+// command, and play StartCheckMs after it (a video conversion can be slow).
+const ReachCheckMs = 20000;
+const StartCheckMs = 60000;
+const ReceiverClient = 'chromecast';
+const PlayCommands = ['PlayNow', 'Shuffle', 'InstantMix'];
 // Where the running session is remembered, so Desktop can rejoin it after a
 // restart (Chrome's sender does this with its auto-join policy).
 const SavedSessionKey = 'desktopCast.session';
@@ -95,6 +103,16 @@ function isLocalhost(serverAddress) {
     }
 }
 
+// The device id the Jellyfin receiver uses with the server, made from the
+// receiverName it is sent. Empty when the name has no usable characters.
+function receiverServerId(name) {
+    try {
+        return btoa((name || '').replace(/[^\w\s]/gi, ''));
+    } catch {
+        return '';
+    }
+}
+
 class desktopCastPlayer {
     constructor({ events, playbackManager, appSettings, globalize, toast, confirm, ServerConnections }) {
         this.name = PlayerName;
@@ -147,6 +165,11 @@ class desktopCastPlayer {
         // it plays them; keeping them gives the player screen those at
         // 'playbackstart' instead of a moment later.
         this._knownItems = new Map();
+        // What is known about the TV reaching the server in this session
+        // ({ serverId, baseline, reached }), and the play command that has
+        // not started playback yet. See "cast diagnosis" below.
+        this._reach = null;
+        this._attempt = null;
 
         this._apiPromise = window.apiPromise.then((api) => {
             const cast = api.cast;
@@ -398,6 +421,7 @@ class desktopCastPlayer {
         return new Promise((resolve, reject) => {
             const timer = setTimeout(() => this._failPending('timed out'), PairTimeoutMs);
             this._pending = { deviceId, resolve, reject, timer };
+            this._watchReach();
             callNative(cast.connectDevice, deviceId, appId).then((ok) => {
                 if (!ok) this._failPending('device unavailable');
             });
@@ -465,6 +489,7 @@ class desktopCastPlayer {
 
         if (state === 'connecting') {
             this._sessionGeneration++;
+            this._endAttempt();
             if (this._sessionActive && deviceId !== this._deviceId) {
                 // Switching receivers: the native side dropped the previous
                 // one without an 'idle'. Report its playback as stopped and
@@ -510,6 +535,8 @@ class desktopCastPlayer {
             this._autoActivate = false;
             this._activeBeforeLoss = false;
             this._sessionGeneration++;
+            this._endAttempt();
+            this._reach = null;
             this._deviceStateDeadline = 0;
             this._itemDetails = null;
             this._forgetSession();
@@ -553,13 +580,18 @@ class desktopCastPlayer {
         switch (message.type) {
             case 'playbackerror':
                 console.warn('[desktopCast] receiver playback error', data);
+                this._endAttempt();
                 this._toast(this._globalize.translate('MessagePlaybackError' + data));
                 break;
             case 'connectionerror':
+                this._endAttempt();
                 this._toast(this._globalize.translate('MessageChromecastConnectionError'));
                 break;
             case 'playbackstart': {
                 this._deviceStateDeadline = 0;
+                console.info('[desktopCast] the TV started playback');
+                this._endAttempt();
+                if (this._reach) this._reach.reached = true;
                 this._useKnownItem(data?.NowPlayingItem);
                 const state = this.getPlayerStateInternal(data);
                 this._events.trigger(this, 'playbackstart', [state]);
@@ -573,6 +605,12 @@ class desktopCastPlayer {
                     this._deviceStateDeadline = 0;
                     this._onDeviceState(data);
                     break;
+                }
+                console.info('[desktopCast] the TV stopped playback');
+                if (this._attempt && !this.lastPlayerData?.NowPlayingItem) {
+                    // It gave up on the item before playing it (a failed
+                    // conversion ends this way).
+                    this._checkAttempt(this._attempt, true);
                 }
                 const state = this.getPlayerStateInternal(data);
                 // Desktop clears this when it sends Stop itself: a stop with it
@@ -599,6 +637,7 @@ class desktopCastPlayer {
                     // Playing an item this page has not seen start (the answer
                     // to Identify was lost, or another sender started it).
                     this._deviceStateDeadline = 0;
+                    this._endAttempt();
                     this._onDeviceState(data);
                     break;
                 }
@@ -628,6 +667,9 @@ class desktopCastPlayer {
     // control have no title and no controls.
     _onDeviceState(data) {
         if (!data?.NowPlayingItem?.Id) return;
+        if (this._attempt?.options.items?.some((i) => i.Id === data.NowPlayingItem.Id)) {
+            this._endAttempt();
+        }
         const knownId = this.lastPlayerData?.NowPlayingItem?.Id;
         this._useKnownItem(data.NowPlayingItem);
         const state = this.getPlayerStateInternal(data);
@@ -757,6 +799,158 @@ class desktopCastPlayer {
         }, () => {});
     }
 
+    // ---- cast diagnosis -------------------------------------------------
+    //
+    // The TV's Jellyfin app reports its capabilities to the server once per
+    // launch, after a bitrate test, and tries again on each command until that
+    // works. The report appears as a "Chromecast" session on the server, so
+    // comparing the sessions with those from before this cast session tells
+    // whether the TV could reach (and trust) the server.
+
+    async _receiverSessions(apiClient) {
+        const sessions = await apiClient.getSessions();
+        return sessions.filter((s) => (s.Client || '').toLowerCase() === ReceiverClient);
+    }
+
+    // Before the TV hears of the server: remember its sessions there.
+    _watchReach() {
+        this._reach = null;
+        try {
+            const apiClient = this._connections.currentApiClient();
+            this._reach = {
+                serverId: apiClient.serverId(),
+                reached: false,
+                baseline: this._receiverSessions(apiClient).catch(() => null)
+            };
+        } catch {
+            // not signed in: the diagnosis says it could not tell
+        }
+    }
+
+    // 'playing', 'reached', 'unreached', or 'unknown'.
+    async _receiverReach(apiClient) {
+        const reach = this._reach?.serverId === apiClient.serverId() ? this._reach : null;
+        const id = receiverServerId(this._deviceName);
+        let sessions;
+        try {
+            sessions = (await this._receiverSessions(apiClient)).filter((s) => !id || s.DeviceId === id);
+        } catch (err) {
+            console.warn('[desktopCast] could not read the sessions on the server', err);
+            return reach?.reached ? 'reached' : 'unknown';
+        }
+        const baseline = await reach?.baseline;
+        const fresh = baseline ? sessions.filter((s) =>
+            !baseline.some((b) => b.Id === s.Id && b.LastActivityDate === s.LastActivityDate)) : [];
+        if (fresh.some((s) => s.NowPlayingItem)) return 'playing';
+        if (fresh.length) reach.reached = true;
+        if (reach?.reached) return 'reached';
+        // An app that was already running may have reported before this
+        // session began, so its silence means nothing.
+        const cast = await this._apiPromise;
+        const native = await callNative(cast.sessionState);
+        return baseline && native?.launched ? 'unreached' : 'unknown';
+    }
+
+    _watchAttempt(apiClient, address, options, command) {
+        const now = Date.now();
+        const previous = this._attempt;
+        this._endAttempt();
+        const attempt = {
+            apiClient, address, options, command,
+            generation: this._sessionGeneration,
+            sentAt: now,
+            // Pressing play again does not give the TV more time to check in.
+            waitingSince: previous?.apiClient === apiClient ? previous.waitingSince : now
+        };
+        this._attempt = attempt;
+        this._scheduleCheck(attempt, attempt.waitingSince + ReachCheckMs - now);
+    }
+
+    _scheduleCheck(attempt, delay) {
+        attempt.timer = setTimeout(() => this._checkAttempt(attempt), Math.max(delay, 0));
+    }
+
+    _endAttempt() {
+        clearTimeout(this._attempt?.timer);
+        this._attempt = null;
+    }
+
+    async _checkAttempt(attempt, stopped = false) {
+        clearTimeout(attempt.timer);
+        if (this._state !== 'connected' && !stopped) {
+            // Reconnecting: the TV may have reported a start meanwhile.
+            this._scheduleCheck(attempt, 5000);
+            return;
+        }
+        const reach = await this._receiverReach(attempt.apiClient);
+        if (this._attempt !== attempt) return; // started, stopped or replaced
+        if (reach === 'playing' && !stopped) {
+            this._endAttempt();
+            return;
+        }
+        const remaining = attempt.sentAt + StartCheckMs - Date.now();
+        if (reach !== 'unreached' && remaining > 0 && !stopped) {
+            this._scheduleCheck(attempt, remaining);
+            return;
+        }
+        this._endAttempt();
+        this._reportNotStarted(attempt, reach);
+    }
+
+    _reportNotStarted(attempt, reach) {
+        console.warn('[desktopCast] playback did not start on the TV: ' + ({
+            unreached: 'the server has not heard from it',
+            unknown: 'could not tell whether it reached the server'
+        }[reach] || 'it reached the server'));
+
+        const tv = this._deviceName || 'The TV';
+        const name = attempt.options.items?.[0]?.Name || 'the video';
+        let host = 'the server';
+        let https = false;
+        try {
+            const url = new URL(attempt.address);
+            host = url.host;
+            https = url.protocol === 'https:';
+        } catch {
+            // keep the general wording
+        }
+        let title = 'Playback did not start';
+        let text;
+        if (reach === 'unreached') {
+            title = 'The TV cannot reach your server';
+            text = `${tv} was asked to play ${name}, but ${host} has not heard from it. ` +
+                'This computer can use that address; the TV has to reach it by itself. ' +
+                'Usual causes: the address needs IPv6 or a VPN that the TV does not have' +
+                (https ? ', or the server does not send its full certificate chain.' : '.');
+        } else if (reach === 'unknown') {
+            text = `${tv} did not start ${name}, and Desktop could not tell whether it reached ${host}. ` +
+                'Disconnect, choose Yes to stop the TV, and cast again to find out.';
+        } else {
+            text = `${tv} reached the server, but did not start ${name}. ` +
+                'The server may have failed to convert it, or the TV cannot play it. ' +
+                'The newest FFmpeg log in the server\'s Dashboard usually says why.';
+        }
+
+        if (typeof this._confirm !== 'function') {
+            this._toast(text);
+            return;
+        }
+        let asked;
+        try {
+            asked = Promise.resolve(this._confirm({ title, text, confirmText: 'Try again', cancelText: 'Close' }));
+        } catch {
+            return;
+        }
+        asked.then(() => {
+            // Only if it is still the same session and nothing plays by now.
+            if (this._sessionGeneration !== attempt.generation || this._state !== 'connected' ||
+                this._attempt || this.lastPlayerData?.NowPlayingItem) {
+                return;
+            }
+            return this._report(attempt.command, this.playWithCommand({ ...attempt.options }, attempt.command));
+        }, () => {});
+    }
+
     _toast(text) {
         console.warn('[desktopCast] ' + text);
         try {
@@ -849,12 +1043,16 @@ class desktopCastPlayer {
             message.subtitleBurnIn = this._appSettings.get('subtitleburnin') || '';
         }
 
-        console.debug('[desktopCast] command ' + message.command);
+        const { command, options } = message;
+        console.debug('[desktopCast] command ' + command);
         return this._apiPromise.then((cast) => {
             if (!cast) throw new Error('no cast component');
             return callNative(cast.sendMessage, JSON.stringify(message));
         }).then((ok) => {
             if (!ok) throw new Error('cast message not sent');
+            if (PlayCommands.includes(command)) {
+                this._watchAttempt(apiClient, receiverAddress, options, command);
+            }
         });
     }
 
@@ -952,6 +1150,7 @@ class desktopCastPlayer {
 
     stop() {
         this._playNextAfterEnded = false;
+        this._endAttempt();
         return this.sendMessage({ options: {}, command: 'Stop' }).catch(() => {});
     }
 

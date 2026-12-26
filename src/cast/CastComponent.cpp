@@ -113,7 +113,10 @@ CastSession* CastComponent::startSession(const CastDevice& device, const QString
     else
       stopReconnecting();
     m_resuming = false;
-    m_target = Target{session->device().id, session->device().name, session->appId(), session->sessionId()};
+    // Rejoining after a loss keeps what is known about the same app session.
+    const bool launched = session->wasLaunched() ||
+                          (m_target.launched && m_target.sessionId == session->sessionId());
+    m_target = Target{session->device().id, session->device().name, session->appId(), session->sessionId(), launched};
     qCInfo(castComponent) << "Cast session connected" << (joinOnly ? "(rejoined)" : "");
     setState(QStringLiteral("connected"));
   });
@@ -160,7 +163,8 @@ void CastComponent::onSessionEnded(CastSession* session, const QString& error)
       {
         // An implicit disconnect: the TV may still be playing. Rejoin it.
         qCWarning(castComponent) << "Lost the cast connection, reconnecting:" << error;
-        m_target = Target{session->device().id, session->device().name, session->appId(), session->sessionId()};
+        m_target = Target{session->device().id, session->device().name, session->appId(), session->sessionId(),
+                          m_target.launched};
         m_state = QStringLiteral("reconnecting");
         emit sessionStateChanged(m_state, m_target.deviceId, m_target.deviceName, error);
         m_discovery.refresh();
@@ -240,7 +244,7 @@ bool CastComponent::connectDevice(const QString& deviceId, const QString& appId)
 
   stopReconnecting();
   m_resuming = false;
-  m_target = Target{device->id, device->name, appId.toUpper(), QString()};
+  m_target = Target{device->id, device->name, appId.toUpper(), QString(), false};
   setState(QStringLiteral("connecting"));
   startSession(*device, appId, false, QString());
   return true;
@@ -253,7 +257,7 @@ bool CastComponent::resumeSession(const QString& deviceId, const QString& appId,
 
   qCInfo(castComponent) << "Looking for a cast session to rejoin";
   m_resuming = true;
-  m_target = Target{deviceId, QString(), appId.toUpper(), sessionId};
+  m_target = Target{deviceId, QString(), appId.toUpper(), sessionId, false};
   m_reconnectDeadline = QDateTime::currentDateTimeUtc().addMSecs(ResumeWaitMs);
   m_reconnectDelayMs = 0;
   m_state = QStringLiteral("connecting");
@@ -324,6 +328,7 @@ QVariantMap CastComponent::sessionState() const
     state.insert("deviceName", m_target.deviceName);
     state.insert("appId", m_target.appId);
     state.insert("sessionId", m_target.sessionId);
+    state.insert("launched", m_target.launched);
   }
   return state;
 }

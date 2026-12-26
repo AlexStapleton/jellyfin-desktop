@@ -1290,6 +1290,7 @@ void TestCast::testComponentReconnects()
   QVERIFY(component.connectDevice("abc123", AppId));
   QTRY_COMPARE_WITH_TIMEOUT(component.sessionState().value("state").toString(), QStringLiteral("connected"), 10000);
   QCOMPARE(component.sessionState().value("sessionId").toString(), QStringLiteral("session-1"));
+  QCOMPARE(component.sessionState().value("launched").toBool(), true);
 
   // The network drops: the component rejoins the same session, without
   // launching the app again.
@@ -1300,6 +1301,7 @@ void TestCast::testComponentReconnects()
   QCOMPARE(states.first().at(0).toString(), QStringLiteral("reconnecting"));
   QTRY_COMPARE_WITH_TIMEOUT(component.sessionState().value("state").toString(), QStringLiteral("connected"), 15000);
   QCOMPARE(receiver.connections, 2);
+  QCOMPARE(component.sessionState().value("launched").toBool(), true); // still the app it launched
   for (const QString& line : receiver.received)
     QVERIFY2(!line.contains(" LAUNCH "), qPrintable(line));
   QVERIFY(component.sendMessage(compact(QJsonObject{{"command", "Identify"}})));
@@ -1320,6 +1322,7 @@ void TestCast::testComponentResumes()
   QVERIFY(component.resumeSession("abc123", AppId, "session-1"));
   QVERIFY(!component.resumeSession("abc123", AppId, "session-1")); // already busy
   QTRY_COMPARE_WITH_TIMEOUT(component.sessionState().value("state").toString(), QStringLiteral("connected"), 15000);
+  QCOMPARE(component.sessionState().value("launched").toBool(), false); // joined, not launched
   for (const QString& line : receiver.received)
     QVERIFY2(!line.contains(" LAUNCH "), qPrintable(line));
   component.endSession(false);
