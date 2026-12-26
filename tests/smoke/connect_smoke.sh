@@ -171,6 +171,23 @@ check_no_external_open() {
   fi
 }
 
+# Print what every thread of the app is doing, to tell a frozen app from a slow
+# one. Needs gdb, and sudo where attaching to other processes is restricted.
+dump_stacks() {
+  local as_root=()
+  if ! command -v gdb > /dev/null; then
+    log "gdb not found; no thread stacks"
+    return 0
+  fi
+  if ((EUID != 0)) && sudo -n true 2>/dev/null; then
+    as_root=(sudo -n)
+  fi
+  echo "----- app threads -----"
+  "${as_root[@]}" timeout -k 5 60 gdb -p "$APP_PID" -batch \
+    -ex "set debuginfod enabled off" -ex "thread apply all backtrace 25" 2>&1 |
+    grep -E '^(Thread|#)|ptrace' || true
+}
+
 # wait_for_log <fixed string>: waits up to $TIMEOUT s for the line, failing
 # early if the app exits or something is sent to the system browser.
 wait_for_log() {
@@ -188,6 +205,7 @@ wait_for_log() {
     sleep 0.5
   done
   log "FAIL: timed out after ${TIMEOUT}s waiting for: $text"
+  dump_stacks
   return 1
 }
 

@@ -21,6 +21,7 @@ The [implementation specs](docs/specs/README.md) define task IDs, code entry poi
 3. **Windows checks by hand:** the server compatibility matrix (section 3), WebEngine tooltips and dialogs, and the first in-app self-update (possible from the release after 2.3.0).
 4. **Security:** binding the native bridge to the chosen server's origin, and per-server CA trust (section 4).
 5. **Upstream issues to triage:** Windows shutdown and large-library memory use (section 6).
+6. **A rare start-up freeze on Linux, seen once in CI** (2026-12-26, [run 51987229539](https://github.com/AlexStapleton/jellyfin-desktop/actions/runs/51987229539), attempt 2, smoke `updates`): the app logged "WebEngineLoadRequest starting" for its first page and then nothing for 60 s, not even the video item's ready signal. Cause unknown. Not reproduced in 348 starts on Linux (124 with Qt 6.9.3, 224 with Qt 6.10.2, the CI's version). The smoke test now prints all thread stacks when it times out; start from those if it happens again.
 
 ## Starting point
 
