@@ -26,7 +26,7 @@
 
 ### Run the portable Windows check
 
-1. Download `windows-x64-portable` from the latest **build-windows** run for the working branch `claude/sleepy-bardeen-yxb1o7`, or from a run linked in the roadmap. Extract the GitHub artifact and the application ZIP inside it into a new folder. Find `Jellyfin Desktop.exe` beside the `portable` marker. Each extracted build stores its test profile beside the executable.
+1. Download `windows-x64-portable` from the latest **build-windows** run on `master`, or from a run linked in the roadmap. Extract the GitHub artifact and the application ZIP inside it into a new folder. Find `Jellyfin Desktop.exe` beside the `portable` marker. Each extracted build stores its test profile beside the executable.
 2. Launch the app, connect to Server 12.4, and play a known title. Open **Playback Info** from the player controls and record the hardware decoder and playback method. Stop playback using the player controls, then close the window. If the app is configured to minimize to the tray, exit from its tray menu.
 3. Check Task Manager for `Jellyfin Desktop.exe` and its `QtWebEngineProcess.exe` children. If there is a freeze or crash, note the approximate time and save the corresponding Windows **Application Error** event and client log. The portable client log is in `data/profiles/<profile-id>/logs` next to the executable.
 4. Record the Actions run, server version, GPU and driver, title codec, and whether closing after stopping playback exited normally. Use a separate folder for the mpvqt shutdown candidate so its portable profile stays independent of the preview.
