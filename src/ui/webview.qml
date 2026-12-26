@@ -257,6 +257,10 @@ Window
     settings.localContentCanAccessFileUrls: true
     settings.allowRunningInsecureContent: true
     settings.playbackRequiresUserGesture: false
+    // Lets the page write to the clipboard after a click ("Copy Stream URL"). Without it
+    // Chromium asks for a permission nobody answers and the copy hangs without a message.
+    // Reading the clipboard stays blocked: that also needs javascriptCanPaste.
+    settings.javascriptCanAccessClipboard: true
     profile.httpUserAgent: components.system.getUserAgent()
     profile.httpCacheType: WebEngineProfile.DiskHttpCache
     url: mainWindow.webUrl
