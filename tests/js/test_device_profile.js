@@ -9,7 +9,8 @@
 const fs = require('fs');
 const assert = require('assert');
 
-const src = fs.readFileSync(process.argv[2], 'utf8');
+// Git may check the file out with CRLF line ends on Windows.
+const src = fs.readFileSync(process.argv[2], 'utf8').replace(/\r\n/g, '\n');
 const start = src.indexOf('function getDeviceProfile()');
 const end = src.indexOf('\n}\n', start);
 assert(start >= 0 && end > start, 'getDeviceProfile() not found');
