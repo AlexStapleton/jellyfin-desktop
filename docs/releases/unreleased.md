@@ -2,24 +2,11 @@
 docs/releases/<tag>.md (the release workflow reads that file), set the
 version in the first line, and fill in "What was tested". -->
 
-Jellyfin Desktop NEXT from the [AlexStapleton/jellyfin-desktop](https://github.com/AlexStapleton/jellyfin-desktop) fork. This is the fork's own build, not an official release of the Jellyfin project. It is [v2.4.1](https://github.com/AlexStapleton/jellyfin-desktop/releases/tag/v2.4.1) plus the changes below.
+Jellyfin Desktop NEXT from the [AlexStapleton/jellyfin-desktop](https://github.com/AlexStapleton/jellyfin-desktop) fork. This is the fork's own build, not an official release of the Jellyfin project. It is [v2.5.0](https://github.com/AlexStapleton/jellyfin-desktop/releases/tag/v2.5.0) plus the changes below.
 
 ## Changes
 
-Six changes from the original Jellyfin Desktop (upstream), with their authors' commits:
-
-- **Window size is remembered.** Opening and closing the app without resizing the window no longer deletes the saved size. (upstream #1323)
-- **Fullscreen stays on when the app is opened again.** On desktop Linux, starting the app while it was already running fullscreen put it back in a window. (upstream #1329)
-- **Windows 11 with HDR: screen flashing in fullscreen.** The fullscreen window now keeps a 1-pixel border, Qt's documented workaround for the screen flashing every 1–2 seconds, mostly seen with Intel graphics. (upstream #1375)
-- **Force transcoding of HDR** now works when the Dolby Vision option is on too. Before, the Dolby Vision option overrode it and HDR could still be sent. (upstream #1388)
-- **New GPU settings for the web interface** in Client Settings: GPU Acceleration, GPU Compositing and GPU Rasterization, for graphics glitches or high memory use. The defaults change nothing; a change needs a restart. The `--disable-gpu` command line option, which did nothing before, now works. (upstream #1362)
-- **macOS: window tiling** shortcuts and the Move & Resize menu work on macOS 15 and later. (upstream #1244)
-
-Fixes of this fork:
-
-- **A maximized or fullscreen window stays that way** when it comes back from the Windows tray, or when it was minimized and the app is opened again. Before, it came back at its normal size.
-- **Pinch-to-zoom works on the very first launch.** It was off until the app was started a second time.
-- The README's download links lead to this fork's builds. They led to upstream's, and some no longer worked.
+- None yet.
 
 ## Known issues
 

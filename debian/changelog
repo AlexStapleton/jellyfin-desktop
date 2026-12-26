@@ -1,3 +1,14 @@
+jellyfin-desktop (2.5.0-1) unstable; urgency=medium
+
+  * From upstream: remember the window size, keep fullscreen when the app is
+    opened again, stop Windows HDR fullscreen flashing, fix forced HDR
+    transcoding with the Dolby Vision option on, GPU settings for the web
+    interface, macOS window tiling
+  * Keep a maximized or fullscreen window that way when it is restored
+  * Pinch-to-zoom works on the first launch
+
+ -- Jellyfin Desktop fork <noreply@github.com>  Sat, 26 Dec 2026 19:00:00 +0000
+
 jellyfin-desktop (2.4.1-1) unstable; urgency=medium
 
   * Chromecast: the video player screen works after moving playback from
