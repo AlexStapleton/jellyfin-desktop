@@ -445,9 +445,18 @@ int main(int argc, char *argv[])
     // Disable QtWebEngine's automatic MPRIS registration - we handle it ourselves
     chromiumFlags << "--disable-features=MediaSessionService,HardwareMediaKeyHandling";
 #endif
+
+    // Settings that were never saved (on the first launch, or when the config is older
+    // than the setting) read as JSON null: a valid QVariant whose toBool() is false. So
+    // they get their default here.
+    auto readBoolSetting = [](const char* key, bool defaultValue)
+    {
+      QVariant value = SettingsComponent::readPreinitValue(SETTINGS_SECTION_MAIN, key);
+      return value.typeId() == QMetaType::Bool ? value.toBool() : defaultValue;
+    };
+
     // Disable pinch-to-zoom if browser zoom is not allowed
-    QVariant allowZoom = SettingsComponent::readPreinitValue(SETTINGS_SECTION_MAIN, "allowBrowserZoom");
-    if (allowZoom.isValid() && !allowZoom.toBool())
+    if (!readBoolSetting("allowBrowserZoom", true))
       chromiumFlags << "--disable-pinch";
 
     if (parser.isSet("ignore-certificate-errors"))
@@ -470,14 +479,7 @@ int main(int argc, char *argv[])
     }
 #endif
 
-    // GPU use of the web interface. Settings that were never saved read as JSON null,
-    // so they get their default here.
-    auto readBoolSetting = [](const char* key, bool defaultValue)
-    {
-      QVariant value = SettingsComponent::readPreinitValue(SETTINGS_SECTION_MAIN, key);
-      return value.typeId() == QMetaType::Bool ? value.toBool() : defaultValue;
-    };
-
+    // GPU use of the web interface
     bool webGpu = readBoolSetting("webGpuAcceleration", true) && !parser.isSet("disable-gpu");
     if (!webGpu)
       chromiumFlags << "--disable-gpu";

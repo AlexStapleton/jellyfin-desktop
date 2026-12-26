@@ -15,6 +15,10 @@ Six changes from the original Jellyfin Desktop (upstream), with their authors' c
 - **New GPU settings for the web interface** in Client Settings: GPU Acceleration, GPU Compositing and GPU Rasterization, for graphics glitches or high memory use. The defaults change nothing; a change needs a restart. The `--disable-gpu` command line option, which did nothing before, now works. (upstream #1362)
 - **macOS: window tiling** shortcuts and the Move & Resize menu work on macOS 15 and later. (upstream #1244)
 
+Fixed in this fork:
+
+- **Pinch-to-zoom works from the first launch.** On its first launch, and on the first one after an update from a version without the Allow Browser Zoom setting, the app turned pinch-to-zoom off although the setting is on by default. Restarting the app brought it back. Now only turning the setting off does that.
+
 ## Known issues
 
 ## What was tested

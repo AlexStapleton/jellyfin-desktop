@@ -452,9 +452,27 @@ with open(sys.argv[1], "w") as f:
 PY
 }
 
-# expect_flags <settings JSON> <GPU flags the app must add, in order>
+# check_flags <what was started> <GPU and pinch flags the app must add, in order>:
+# checks the flags recorded since $WORK/webgpu/flags was last emptied.
+check_flags() {
+  local flags got
+  flags="$(head -n 1 "$WORK/webgpu/flags")"
+  if [[ "$flags" != *" $QTWEBENGINE_CHROMIUM_FLAGS" ]]; then
+    log "FAIL: the user's flags are not last: $flags"
+    return 1
+  fi
+  # Leave out the flags this test itself put in the environment.
+  got="$(grep -oE -- '--((en|dis)able-gpu[a-z-]*|disable-pinch)' <<< "${flags% "$QTWEBENGINE_CHROMIUM_FLAGS"}" | paste -sd' ' || true)"
+  log "$1 -> ${got:-no GPU or pinch flags}"
+  if [[ "$got" != "$2" ]]; then
+    log "FAIL: expected: ${2:-no GPU or pinch flags}"
+    return 1
+  fi
+}
+
+# expect_flags <settings JSON> <GPU and pinch flags the app must add, in order>
 expect_flags() {
-  local flags got deadline=$((SECONDS + TIMEOUT))
+  local deadline=$((SECONDS + TIMEOUT))
   set_main "$1"
   : > "$WORK/webgpu/flags"
   start_app "$WORK/webgpu/app.log" --log-level debug
@@ -467,27 +485,22 @@ expect_flags() {
     sleep 0.5
   done
   stop_app
-  flags="$(head -n 1 "$WORK/webgpu/flags")"
-  if [[ "$flags" != *" $QTWEBENGINE_CHROMIUM_FLAGS" ]]; then
-    log "FAIL: the user's flags are not last: $flags"
-    return 1
-  fi
-  # Leave out the flags this test itself put in the environment.
-  got="$(grep -oE -- '--(en|dis)able-gpu[a-z-]*' <<< "${flags% "$QTWEBENGINE_CHROMIUM_FLAGS"}" | paste -sd' ' || true)"
-  log "$1 -> ${got:-no GPU flags}"
-  if [[ "$got" != "$2" ]]; then
-    log "FAIL: expected: ${2:-no GPU flags}"
-    return 1
-  fi
+  check_flags "$1" "$2"
 }
 
-# Client Settings' GPU settings for the web interface become Chromium flags;
-# settings that were never changed add none.
+# Client Settings' GPU settings for the web interface and Allow Browser Zoom
+# become Chromium flags; settings that were never changed add none. The first
+# launch is checked too: it has no config yet, and saves the defaults for later ones.
 scenario_webgpu() {
   new_config webgpu "$SERVER_URL"
   record_chromium_flags "$WORK/webgpu/flags"
+  # Another empty config directory, now that the flags are recorded.
+  new_config webgpu-first-launch "$SERVER_URL"
+  check_flags "first launch" ''
   expect_flags '{}' ''
-  expect_flags '{"webGpuCompositing": false, "webGpuRasterization": "disabled"}' \
+  expect_flags '{"allowBrowserZoom": false}' '--disable-pinch'
+  # Settings add up from one call to the next, so zoom is turned on again here.
+  expect_flags '{"allowBrowserZoom": true, "webGpuCompositing": false, "webGpuRasterization": "disabled"}' \
     '--disable-gpu-rasterization --disable-gpu-compositing'
   expect_flags '{"webGpuAcceleration": false}' '--disable-gpu'
 }
