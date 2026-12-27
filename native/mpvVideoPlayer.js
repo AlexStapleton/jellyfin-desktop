@@ -257,6 +257,15 @@
             this.onDuration = (duration) => {
                 this._duration = duration;
             };
+
+            /**
+             * Jellyfin Web shows another page after a video ended with the player
+             * kept: take the video layer away, or its backdrop stays behind every page.
+             * @private
+             */
+            this.onViewShowAfterEnd = () => {
+                this.closeVideoLayer();
+            };
         }
 
         currentSrc() {
@@ -264,6 +273,7 @@
         }
 
         async play(options) {
+            document.removeEventListener('viewshow', this.onViewShowAfterEnd);
             this._started = false;
             this._timeUpdated = false;
             this._waiting = false;
@@ -492,6 +502,7 @@
             if (dlg && backdropUrl) {
                 dlg.style.backgroundImage = `url('${backdropUrl}')`;
             }
+
             // The player is not destroyed when playback ends with a next item
             // queued (e.g. autoplay disabled), so removeMediaDialog() never runs.
             // Re-enable page scrolling here; createMediaElement() disables it
@@ -503,6 +514,12 @@
             this._currentTime = null;
             this._currentSrc = null;
             this._currentPlayOptions = null;
+
+            // Still there after 'stopped': the player was kept. Jellyfin Web does not
+            // stop it when the user leaves the player screen, as nothing is playing.
+            if (this._videoDialog) {
+                document.addEventListener('viewshow', this.onViewShowAfterEnd);
+            }
         }
 
         stop(destroyPlayer) {
@@ -518,6 +535,15 @@
 
         removeMediaDialog() {
             window.api.player.stop();
+            this.closeVideoLayer();
+        }
+
+        /**
+         * Removes the video layer without stopping mpv, which may be playing music by now.
+         * @private
+         */
+        closeVideoLayer() {
+            document.removeEventListener('viewshow', this.onViewShowAfterEnd);
 
             window.api.player.setVideoRectangle(-1, 0, 0, 0);
 

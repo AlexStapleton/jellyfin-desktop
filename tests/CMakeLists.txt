@@ -77,7 +77,11 @@ if(NODE_EXECUTABLE)
   add_test(NAME test_input_plugin_js
     COMMAND ${NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/js/test_input_plugin.js
             ${CMAKE_SOURCE_DIR}/native/inputPlugin.js)
-  # The device profile's HDR and Dolby Vision conditions (native/nativeshell.js).
+  # The mpv video player: end of an episode, loading spinner (native/mpvVideoPlayer.js).
+  add_test(NAME test_video_player_js
+    COMMAND ${NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/js/test_video_player.js
+            ${CMAKE_SOURCE_DIR}/native/mpvVideoPlayer.js)
+  # The device profile's HDR, Dolby Vision and HEVC settings (native/nativeshell.js).
   add_test(NAME test_device_profile_js
     COMMAND ${NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/js/test_device_profile.js
             ${CMAKE_SOURCE_DIR}/native/nativeshell.js)

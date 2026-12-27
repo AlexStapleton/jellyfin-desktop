@@ -68,9 +68,11 @@ async function makeEnv(systemMediaControls) {
     const Events = makeEvents();
     let timeMs = 0;
     let durationTicks = 0;
+    let isVideo = true;
     const mediaPlayer = { getVolume: () => 80, getPlaybackRate: () => 1 };
     const playbackManager = {
         _currentPlayer: mediaPlayer,
+        isPlayingVideo: (player) => player === mediaPlayer && isVideo,
         _playQueueManager: { getPlaylist: () => [Item], getCurrentPlaylistIndex: () => 0 },
         getPlayerState: () => ({ NowPlayingItem: Item }),
         currentTime: () => timeMs,
@@ -93,6 +95,7 @@ async function makeEnv(systemMediaControls) {
         calls, api, Events, plugin, playbackManager, mediaPlayer,
         setTime: (ms) => { timeMs = ms; },
         setDuration: (ticks) => { durationTicks = ticks; },
+        setVideo: (video) => { isVideo = video; },
         names: () => calls.map((c) => c[0]),
         of: (name) => calls.filter((c) => c[0] === name),
     };
@@ -163,6 +166,19 @@ test('without MPRIS: only playback state and stop are sent', async () => {
     playThrough(env);
     assert.deepStrictEqual([...new Set(env.names())].sort(), ['notifyPlaybackState', 'notifyPlaybackStop']);
     assert.deepStrictEqual(env.of('notifyPlaybackState').map((c) => c[1]), ['Playing', 'Paused', 'Playing']);
+});
+
+test('only video that is playing keeps the screen awake', async () => {
+    for (const mpris of [true, false]) {
+        const env = await makeEnv(mpris);
+        playThrough(env);
+        env.setVideo(false);  // then music, in the same player
+        playThrough(env);
+        assert.deepStrictEqual(env.of('notifyPlaybackState').map((c) => c.slice(1)), [
+            ['Playing', true], ['Paused', false], ['Playing', true],
+            ['Playing', false], ['Paused', false], ['Playing', false],
+        ]);
+    }
 });
 
 test('destroy removes every handler it added', async () => {
