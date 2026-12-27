@@ -145,6 +145,56 @@ A second review of the sender found the problems below, all fixed:
 - **Web player:** `node --check`, the earlier throwaway Node script, and a second one with a fake native component and playback manager: taking over a connected, reconnecting and connecting session after a reload, not taking over playback after a reload onto another server, no takeover after the user switched away before or during a loss, a delayed close skipped after picking another TV, the menu returning at once once discovery has run and waiting for a quiet period at first, and pairing without a second user lookup. Each part fails on the old player.
 - **Not tested:** the interface filter (it depends on the host's adapters), and the reload takeover in the real app.
 
+## Saying why a cast did not start (2026-12-26)
+
+When the TV cannot reach the server, the Jellyfin receiver stays on **Ready to
+cast** and sends nothing, so Desktop used to say nothing either. Desktop now
+asks the server whether the TV checked in, and shows a dialog with **Try again**:
+
+| Result | When | Dialog |
+| --- | --- | --- |
+| Unreached | 20 s after the first play command | The TV cannot reach your server |
+| Reached | 60 s after the last play command, or at once when the TV gives up | Playback did not start: conversion or format |
+| Unknown | 60 s after the last play command | Playback did not start: could not tell |
+
+Decisions:
+
+- **Casting stays direct.** Relaying the stream through the PC was considered
+  and rejected: it hides a server problem that every other device still has,
+  and adds a second path to maintain.
+- **Evidence:** the receiver reports its capabilities once per app launch,
+  after a bitrate test, and tries again on each command until that works. The
+  report updates its `Chromecast` session on the server. Desktop compares that
+  session with a copy taken before connecting. It does not compare clocks.
+- **Only this TV counts:** the receiver's device id is `btoa()` of the
+  `receiverName` Desktop sends, without special characters. When the name has
+  none left (for example a Chinese name), any Chromecast session counts.
+- **"Unreached" only if Desktop launched the app** (`launched` in
+  `sessionState`). An app that was already running may have reported before, so
+  its silence proves nothing; the result is then "unknown".
+- **Pressing play again does not restart the 20 s**: the owner pressed it three
+  times within 20 s.
+- The dialog lists usual causes; it does not test DNS or the certificate.
+- The log now also records when the TV starts and stops playback.
+
+Checked with 9 checks in `tests/js/test_cast_player.js`, `launched` in
+`test_cast`, and `desktopCastPlayer.js` run against Jellyfin 12.4.0 (non-admin
+user) and the live stable receiver 1.3.2 in Chromium with a stubbed Cast
+framework: server reachable but no playback (with the 60 s limit shortened),
+server unreachable, and unreachable for a TV that had worked before. All three
+gave the right dialog.
+
+**First real TV (2026-12-26, Windows portable build of PR 3):** Den TV, away
+from home, server at its public HTTPS address. The TV stayed on **Ready to
+cast** and Desktop showed **The TV cannot reach your server**. So Den TV does not
+complete its first requests to that address.
+
+**Resolved (2026-12-27):** the server's name had only an IPv6 (AAAA) record. Its
+certificate chain was complete. After the owner added IPv4 access (DNS and
+router), Den TV played the same film from the same address, with no change to
+the app. So the TV was not using IPv6, although a laptop on the same network
+was. A server that TVs should reach needs an IPv4 address as well.
+
 ## Playback stops part-way through a film (open, 2026-12-10)
 
 **Symptom.** Black Panther cast from Desktop to a real Chromecast (Loft TV)

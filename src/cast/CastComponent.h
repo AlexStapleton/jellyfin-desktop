@@ -51,7 +51,7 @@ public:
   // Ends the session; with `stopApp` the receiver app is closed too.
   Q_INVOKABLE void endSession(bool stopApp);
 
-  // {state, deviceId, deviceName, appId, sessionId}; state is idle,
+  // {state, deviceId, deviceName, appId, sessionId, launched}; state is idle,
   // connecting, connected or reconnecting. While reconnecting, messages are
   // not sent; the state returns to connected, or to idle with an error.
   Q_INVOKABLE QVariantMap sessionState() const;
@@ -99,6 +99,7 @@ private:
     QString deviceName;
     QString appId;
     QString sessionId;
+    bool launched = false; // Desktop launched this app session, not joined it
   };
 
   CastDiscovery m_discovery;

@@ -7,10 +7,12 @@
 // stop, Jellyfin Web showed no title and gave no control.
 //
 // Also covers the offer to start a video again when the TV stops it by itself
-// part-way through.
+// part-way through, and the diagnosis when a play command starts nothing.
 'use strict';
 const fs = require('fs');
 const assert = require('assert');
+const { mock } = require('node:test');
+const realSetTimeout = setTimeout;
 
 const src = fs.readFileSync(process.argv[2], 'utf8');
 const unhandled = [];
@@ -87,9 +89,11 @@ function makeEnv(opts = {}) {
     };
     const itemRequests = [];
     const apiClient = {
-        serverAddress: () => 'http://server', serverInfo: () => ({}), getCurrentUserId: () => 'u',
+        serverAddress: () => opts.address || 'http://server', serverInfo: () => ({}), getCurrentUserId: () => 'u',
         deviceId: () => 'd', accessToken: () => 't', serverId: () => 's', serverVersion: () => '10',
         getUser: () => Promise.resolve({ Configuration: { CastReceiverId: 'ABCDEF01' } }),
+        // The server's sessions; opts.sessions is replaced as the TV checks in.
+        getSessions: () => (opts.sessions ? Promise.resolve(opts.sessions) : Promise.reject(new Error('offline'))),
         getItem: (userId, id) => { itemRequests.push(id); return Promise.resolve(id === Minions.Id ? Minions : null); },
     };
     const connections = { currentApiClient: () => apiClient, getApiClient: () => apiClient };
@@ -112,7 +116,7 @@ function makeEnv(opts = {}) {
     };
 }
 
-const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+const wait = (ms) => new Promise((r) => realSetTimeout(r, ms));
 const identified = (e) => e.native.sent.some((m) => m.command === 'Identify');
 const Second = 10000000;
 const playNows = (e) => e.native.sent.filter((m) => m.command === 'PlayNow');
@@ -131,7 +135,144 @@ async function playing(opts) {
     return e;
 }
 
+// A session on the server as the Jellyfin receiver on 'Loft TV' reports it.
+const tvSession = (last, extra = {}) =>
+    ({ Id: 'sess-tv', Client: 'Chromecast', DeviceId: btoa('Loft TV'), LastActivityDate: last, ...extra });
+
+// Connected to a TV with nothing playing, then told to play Minions, on fake
+// time. `checksIn` changes the server's sessions once the TV has the command.
+async function sentPlay(opts, checksIn) {
+    opts = { address: 'https://media.example.test', ...opts };
+    const e = makeEnv(opts);
+    await wait(5);
+    const paired = e.player.tryPair({ id: 'desktopcast:A' });
+    await wait(5);
+    mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 1e12 });
+    e.native.live = { state: 'connected', launched: opts.launched !== false };
+    e.state('connecting', 'A', 'Loft TV', '');
+    e.state('connected', 'A', 'Loft TV', '');
+    await paired;
+    e.pm.active = e.player;
+    e.play = async () => { await e.player.play({ items: [Minions], serverId: 's' }); await wait(5); };
+    e.pass = async (seconds) => { mock.timers.tick(seconds * 1000); await wait(5); };
+    await e.play();
+    if (checksIn) opts.sessions = checksIn;
+    return e;
+}
+
 const checks = {
+    // The owner's report (2026-12-26): the TV cannot reach the server, so it
+    // reports nothing at all. Pressing play again does not postpone the answer.
+    async tvCannotReachServer() {
+        const e = await sentPlay({ sessions: [tvSession('old')] });
+        await e.pass(15);
+        await e.play();
+        assert.strictEqual(e.asked.length, 0, 'not before the TV had time');
+        await e.pass(6);
+        assert.strictEqual(e.asked.length, 1);
+        const { title, text } = e.asked[0].opts;
+        assert.strictEqual(title, 'The TV cannot reach your server');
+        assert(text.includes('Loft TV') && text.includes('media.example.test') && text.includes('certificate'), text);
+        assert(!text.includes('https://') && !text.includes('sess'), text);
+        await e.pass(120);
+        assert.strictEqual(e.asked.length, 1, 'asked once');
+        // Try again sends the same command.
+        const before = playNows(e).length;
+        e.asked[0].resolve();
+        await wait(5);
+        assert.strictEqual(playNows(e).length, before + 1);
+        assert.strictEqual(playNows(e).at(-1).options.items[0].Id, 'item1');
+    },
+
+    // Plain http: the certificate cannot be the cause.
+    async noCertificateHintForHttp() {
+        const e = await sentPlay({ sessions: [], address: 'http://10.0.0.5:8096' });
+        await e.pass(21);
+        assert(!e.asked[0].opts.text.includes('certificate'), e.asked[0].opts.text);
+    },
+
+    // The TV checked in but does not play (a slow or failed conversion).
+    async tvReachedServerButNoPlayback() {
+        const e = await sentPlay({ sessions: [tvSession('old')] }, [tvSession('new')]);
+        await e.pass(21);
+        assert.strictEqual(e.asked.length, 0, 'a slow start is not a failure yet');
+        await e.pass(40);
+        assert.strictEqual(e.asked.length, 1);
+        assert.strictEqual(e.asked[0].opts.title, 'Playback did not start');
+        assert(e.asked[0].opts.text.includes('reached the server'), e.asked[0].opts.text);
+    },
+
+    // A failed conversion ends with a stop for an item that never played.
+    async tvGivesUpBeforePlaying() {
+        const e = await sentPlay({ sessions: [] }, [tvSession('new')]);
+        await e.pass(35);
+        e.receive('playbackstop', report(Minions, 0));
+        await wait(5);
+        assert.strictEqual(e.asked.length, 1, 'said at once');
+        assert(e.asked[0].opts.text.includes('reached the server'));
+    },
+
+    // Another TV checking in says nothing about this one.
+    async otherTvDoesNotCount() {
+        const other = { ...tvSession('new'), Id: 'sess-den', DeviceId: btoa('Den TV') };
+        const e = await sentPlay({ sessions: [] }, [other]);
+        await e.pass(21);
+        assert.strictEqual(e.asked[0]?.opts.title, 'The TV cannot reach your server');
+    },
+
+    // An app that was already running reports only once, maybe long ago: do
+    // not blame the network. The same without an answer from the server.
+    async cannotTell() {
+        for (const opts of [{ sessions: [tvSession('old')], launched: false }, {}]) {
+            const e = await sentPlay(opts);
+            await e.pass(21);
+            assert.strictEqual(e.asked.length, 0);
+            await e.pass(40);
+            assert.strictEqual(e.asked.length, 1);
+            assert(e.asked[0].opts.text.includes('could not tell'), e.asked[0].opts.text);
+            mock.timers.reset();
+        }
+    },
+
+    // Nothing is said when playback starts, by any report, or when the user
+    // stops, disconnects, or the TV already said what is wrong.
+    async noDiagnosisWhenNotNeeded() {
+        const ends = {
+            start: (e) => e.receive('playbackstart', report(Minions, 0)),
+            progress: (e) => e.receive('playbackprogress', report(Minions, 0)),
+            identifyAnswer: (e) => e.receive('playbackstop', report(Minions, 0)),
+            userStop: (e) => e.player.stop(),
+            disconnected: (e) => e.state('idle', 'A', 'Loft TV', ''),
+            tvError: (e) => e.receive('playbackerror', 'NoCompatibleStream'),
+        };
+        for (const [name, end] of Object.entries(ends)) {
+            const e = await sentPlay({ sessions: [] });
+            await e.pass(5);
+            end(e);
+            await e.pass(120);
+            assert.strictEqual(e.asked.length, 0, name);
+            mock.timers.reset();
+        }
+    },
+
+    // The server knows it plays although no event arrived here.
+    async playingAccordingToServer() {
+        const e = await sentPlay({ sessions: [] }, [tvSession('new', { NowPlayingItem: { Id: 'item1' } })]);
+        await e.pass(120);
+        assert.strictEqual(e.asked.length, 0);
+    },
+
+    // While the connection to the TV is lost, the check waits.
+    async waitsWhileReconnecting() {
+        const e = await sentPlay({ sessions: [] });
+        e.state('reconnecting', 'A', 'Loft TV', 'lost');
+        await e.pass(30);
+        assert.strictEqual(e.asked.length, 0);
+        e.state('connected', 'A', 'Loft TV', '');
+        await e.pass(6);
+        assert.strictEqual(e.asked.length, 1);
+    },
+
     // The app restarts while the TV plays: resume, Identify, and the answer
     // is shown as the playing item.
     async restartWhilePlaying() {
@@ -428,6 +569,7 @@ const checks = {
             failed++;
             console.log('FAIL ' + name + ': ' + err.message);
         }
+        mock.timers.reset();
     }
     await wait(10);
     if (unhandled.length) {
