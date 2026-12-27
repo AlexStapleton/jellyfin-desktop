@@ -187,8 +187,13 @@ gave the right dialog.
 **First real TV (2026-12-26, Windows portable build of PR 3):** Den TV, away
 from home, server at its public HTTPS address. The TV stayed on **Ready to
 cast** and Desktop showed **The TV cannot reach your server**. So Den TV does not
-complete its first requests to that address; whether the certificate chain or
-IPv6 stops it is still open.
+complete its first requests to that address.
+
+**Resolved (2026-12-27):** the server's name had only an IPv6 (AAAA) record. Its
+certificate chain was complete. After the owner added IPv4 access (DNS and
+router), Den TV played the same film from the same address, with no change to
+the app. So the TV was not using IPv6, although a laptop on the same network
+was. A server that TVs should reach needs an IPv4 address as well.
 
 ## Playback stops part-way through a film (open, 2026-12-10)
 
