@@ -182,7 +182,13 @@ Checked with 9 checks in `tests/js/test_cast_player.js`, `launched` in
 user) and the live stable receiver 1.3.2 in Chromium with a stubbed Cast
 framework: server reachable but no playback (with the 60 s limit shortened),
 server unreachable, and unreachable for a TV that had worked before. All three
-gave the right dialog. Not yet tried on a real TV.
+gave the right dialog.
+
+**First real TV (2026-12-26, Windows portable build of PR 3):** Den TV, away
+from home, server at its public HTTPS address. The TV stayed on **Ready to
+cast** and Desktop showed **The TV cannot reach your server**. So Den TV does not
+complete its first requests to that address; whether the certificate chain or
+IPv6 stops it is still open.
 
 ## Playback stops part-way through a film (open, 2026-12-10)
 
