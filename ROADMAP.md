@@ -16,13 +16,15 @@ _Updated 2026-12-27._
 
 **Fixed outside the app:** 4K/HDR casting. The server's NVIDIA driver had been removed by `apt autoremove`, so every video conversion failed; see the progress log for 2026-12-12.
 
+**Next releases** (plan of 2026-12-27; see [section 7](#7-next-releases)): `v2.5.1` with small playback fixes from upstream and a decision about the AMD memory leak, then `v2.6.0` with server switching and the bridge's origin limit.
+
 **Still open** (details in the sections below):
 
 1. **Films that stop part-way when cast** (Black Panther at about 6:20): stream checks on the server and a seek test on the TV. [cast-options.md](docs/specs/cast-options.md#playback-stops-part-way-through-a-film-open-2026-12-10)
 2. **Real-receiver checks:** seek, track changes, reconnect after network loss, account or server switch, the resume offer, and Den TV.
-3. **Windows checks by hand:** the server compatibility matrix (section 3), WebEngine tooltips and dialogs, and the first in-app self-update (possible from the release after 2.3.0).
+3. **Windows checks by hand:** the server compatibility matrix (section 3), WebEngine tooltips and dialogs, the first in-app self-update (possible from the release after 2.3.0), and from 2.5.0: **Copy Stream URL**, restoring a maximized window from the tray, and fullscreen on an HDR screen.
 4. **Security:** binding the native bridge to the chosen server's origin, and per-server CA trust (section 4).
-5. **Upstream issues to triage:** Windows shutdown and large-library memory use (section 6).
+5. **Memory use with a large library on Windows with AMD graphics:** measure it on the Radeon 780M (section 6). The shutdown issue is settled.
 6. **A rare start-up freeze on Linux**, seen twice in CI (runs [51987229539](https://github.com/AlexStapleton/jellyfin-desktop/actions/runs/51987229539) attempt 2 and [52035935161](https://github.com/AlexStapleton/jellyfin-desktop/actions/runs/52035935161) attempt 2). The thread stacks of the second one: mpv's core thread waits in `pw_thread_loop_stop()` (libpipewire) for its PipeWire thread, which still sleeps in `epoll_wait()`; the GUI thread waits for the mpv core in `mpv_hook_add()`, called from `PlayerComponent::initializeMpv()`. The app went on after 62 s, when gdb attached, which fits a lost wake-up. It starts with observing `audio-device-list`, which makes mpv probe PipeWire. Probably only where PipeWire is installed but not running (not confirmed). The same code is in 2.4.1. Not reproduced in 348 local starts. Next: a workaround in the app, or a fix in mpv or PipeWire.
 
 ## Starting point
@@ -151,13 +153,34 @@ For each check, record any failure with the client and server versions, steps to
 
 **REL-1 upstream status:** Upstream merged the same mpvqt 1.2.1 update as upstream PR #1313 on 2026-11-30. The working branch pins mpvqt `8a4d1ae` (v1.2.1), as upstream does, so the fork no longer carries its own dependency change for the shutdown fix. `codex/windows-mpvqt-teardown` is superseded. Its `mpvrenderer-wrapper.cpp` compatibility macro for older Qt headers remains in the fork.
 
-- [ ] Triage Windows shutdown and large-library memory usage on the preview build. Record which issues reproduce and prioritize fixes based on impact. [Shutdown #1352](https://github.com/jellyfin/jellyfin-desktop/issues/1352) · [Memory #1359](https://github.com/jellyfin/jellyfin-desktop/issues/1359)
+- [x] Triage Windows shutdown. Upstream closed [#1352](https://github.com/jellyfin/jellyfin-desktop/issues/1352) (a process left spinning after exit) with the mpvqt 1.2.1 update, which the fork has. The Radeon 780M retest (`b920414`) closed cleanly, and every Windows CI build checks that the process exits.
+- [ ] Triage large-library memory use. [#1359](https://github.com/jellyfin/jellyfin-desktop/issues/1359) was closed as a duplicate of [#1091](https://github.com/jellyfin/jellyfin-desktop/issues/1091), which is open. Reports are mainly from Windows with AMD graphics; one user there blames the driver's OpenGL/Direct3D sharing (not confirmed by a maintainer). Reported workaround: `--disable-gpu-compositing`, which 2.5.0 offers as **Web Interface GPU Compositing** (on by default). One user found scrolling too slow with it off. **Next, on the Radeon 780M:** open a large library, scroll through it and note the memory of the app and of `QtWebEngineProcess` in Task Manager; turn the setting off, restart and compare memory and scrolling. If the leak shows, decide whether the app should turn compositing off by itself on AMD.
 - [x] Automate repeatable checks where practical. Keep manual checks for Windows packaging, the Radeon playback case, and receiver testing. Automated by 2026-12-12: Linux CTest (9 suites) including an end-to-end smoke test of the real app against a fake server; the Cast sender against a simulated receiver; the web-side Cast player in Node; Windows CTest, package contents, silent install and upgrade, removal of old files, and a start-up and clean-exit test of the installed app.
 - [x] Automate publishing: [release-windows.yml](.github/workflows/release-windows.yml) builds, tests, and publishes a Windows release from the Actions tab. [How to release](docs/releases/README.md)
 - [x] Publish test build `v2.1.0-pre2-fork.1` (pre-release) and record the Windows install result. Installed on Windows and cast to Loft TV (see the progress log). `v2.1.0-pre2-fork.2` followed from `aefedf8`.
 - [x] Publish `v2.1.0-pre2-fork.3` with the review fixes: run **Release Windows build** from `master` with that tag. [Notes](docs/releases/v2.1.0-pre2-fork.3.md)
 - [ ] Review the Windows baseline and server compatibility results before publishing a preview. Include a changelog, exact build revision, tested server versions, and known limitations. **Status (2026-12-12):** releases went ahead from `v2.1.0-pre2-fork.1` to `v2.3.0` with changelogs, build revisions and known issues, but the Windows server compatibility matrix in section 3 is still open, so no release lists tested server versions yet.
 Run the same checks when updating from upstream, changing Qt or mpv, or adding support for a new server version.
+
+## 7. Next releases
+
+Compared with upstream's open pull requests on 2026-12-27, after `v2.5.0`. The owner approved the plan and the start of the 2.5.1 fixes the same day.
+
+**`v2.5.1`: small fixes**
+
+- [ ] An episode that ends with autoplay off and a next episode queued leaves a black screen, and pages that do not scroll. Upstream [#1395](https://github.com/jellyfin/jellyfin-desktop/pull/1395) and [#1405](https://github.com/jellyfin/jellyfin-desktop/pull/1405).
+- [ ] Forced HEVC transcoding together with **allow transcoding to HEVC** stops the server from scaling 4K down. Upstream [#1360](https://github.com/jellyfin/jellyfin-desktop/pull/1360).
+- [ ] Music keeps the screen awake. Upstream [#1386](https://github.com/jellyfin/jellyfin-desktop/pull/1386).
+- [ ] The loading spinner stays after buffering. Upstream [#1358](https://github.com/jellyfin/jellyfin-desktop/pull/1358). Only with Jellyfin Web 13 (in development): the player screen of 12.4 does not listen for these events, so this is preparation.
+- [ ] Decide about the AMD memory leak, once it is measured (section 6).
+
+**`v2.6.0`: larger work**
+
+- [ ] Server switching from Jellyfin Web's own menu. The app does nothing special for it; upstream reports that the first server's page stays loaded and that all logins are stored under it. Upstream [#1402](https://github.com/jellyfin/jellyfin-desktop/pull/1402) is large and not reviewed. **Open question for the owner:** is more than one server used? If not, the next item goes first.
+- [ ] Limit the native bridge to the chosen server (section 4). It touches the same code as server switching.
+- [ ] Per-server CA and client certificates (section 4). Upstream [#1254](https://github.com/jellyfin/jellyfin-desktop/pull/1254). Only if a private certificate is used.
+
+**Not planned now:** Direct3D 11 video with upscaling ([#1311](https://github.com/jellyfin/jellyfin-desktop/pull/1311)), which has not been tested on AMD. **Already in the fork:** the zoom signal fix ([#1406](https://github.com/jellyfin/jellyfin-desktop/pull/1406)). **Open question for the owner:** is this build for other people too? If so, code signing moves up.
 
 ## Progress log
 
