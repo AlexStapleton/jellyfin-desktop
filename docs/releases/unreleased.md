@@ -6,8 +6,7 @@ Jellyfin Desktop NEXT from the [AlexStapleton/jellyfin-desktop](https://github.c
 
 ## Changes
 
-- **Casting says why it did not start.** When the TV shows nothing after you press play, the app asks the server whether the TV contacted it, and says whether the TV cannot reach the server or reached it but did not play. Before, the TV stayed on **Ready to cast** and the app said nothing.
-- **Copy Stream URL works** when connected over HTTPS. Before, it did nothing.
+- None yet.
 
 ## Known issues
 
