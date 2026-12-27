@@ -40,6 +40,11 @@ target_include_directories(test_displaymanager PRIVATE ${TEST_INCLUDE_DIRS})
 target_compile_definitions(test_displaymanager PRIVATE ${TEST_COMPILE_DEFS})
 add_test(NAME test_displaymanager COMMAND test_displaymanager)
 
+add_executable(test_powercomponent test_powercomponent.cpp)
+target_link_libraries(test_powercomponent jmp_core Qt6::Test)
+target_include_directories(test_powercomponent PRIVATE ${TEST_INCLUDE_DIRS})
+add_test(NAME test_powercomponent COMMAND test_powercomponent)
+
 add_executable(test_cast test_cast.cpp fake_cast_identity.h)
 target_link_libraries(test_cast jmp_core Qt6::Test)
 target_include_directories(test_cast PRIVATE ${TEST_INCLUDE_DIRS})
@@ -72,7 +77,11 @@ if(NODE_EXECUTABLE)
   add_test(NAME test_input_plugin_js
     COMMAND ${NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/js/test_input_plugin.js
             ${CMAKE_SOURCE_DIR}/native/inputPlugin.js)
-  # The device profile's HDR and Dolby Vision conditions (native/nativeshell.js).
+  # The mpv video player: end of an episode, loading spinner (native/mpvVideoPlayer.js).
+  add_test(NAME test_video_player_js
+    COMMAND ${NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/js/test_video_player.js
+            ${CMAKE_SOURCE_DIR}/native/mpvVideoPlayer.js)
+  # The device profile's HDR, Dolby Vision and HEVC settings (native/nativeshell.js).
   add_test(NAME test_device_profile_js
     COMMAND ${NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/js/test_device_profile.js
             ${CMAKE_SOURCE_DIR}/native/nativeshell.js)

@@ -868,9 +868,9 @@ void PlayerComponent::notifyDurationChange(qint64 durationMs)
 }
 
 ///////////////////////////////////////////////////////////////////////////////////////////////////
-void PlayerComponent::notifyPlaybackState(const QString& state)
+void PlayerComponent::notifyPlaybackState(const QString& state, bool isVideo)
 {
-  emit playbackStateChanged(state);
+  emit playbackStateChanged(state, isVideo);
 }
 
 ///////////////////////////////////////////////////////////////////////////////////////////////////

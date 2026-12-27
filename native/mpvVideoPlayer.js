@@ -188,6 +188,10 @@
 
                 this._waiting = false;
 
+                // The web client's video OSD shows its loading overlay on
+                // 'waiting' and only hides it on 'canplay'.
+                this.events.trigger(this, 'canplay');
+
                 if (this._paused) {
                     this._paused = false;
                     this.events.trigger(this, 'unpause');
@@ -201,6 +205,7 @@
              */
             this.onPause = () => {
                 this._waiting = false;
+                this.events.trigger(this, 'canplay');
                 this._paused = true;
                 // For Syncplay ready notification
                 this.events.trigger(this, 'pause');
@@ -252,6 +257,15 @@
             this.onDuration = (duration) => {
                 this._duration = duration;
             };
+
+            /**
+             * Jellyfin Web shows another page after a video ended with the player
+             * kept: take the video layer away, or its backdrop stays behind every page.
+             * @private
+             */
+            this.onViewShowAfterEnd = () => {
+                this.closeVideoLayer();
+            };
         }
 
         currentSrc() {
@@ -259,9 +273,11 @@
         }
 
         async play(options) {
+            document.removeEventListener('viewshow', this.onViewShowAfterEnd);
             this._started = false;
             this._timeUpdated = false;
             this._waiting = false;
+            this.events.trigger(this, 'canplay');
             this._currentTime = null;
             this._bufferedRanges = [];
 
@@ -479,11 +495,31 @@
                 src: this._currentSrc
             };
 
+            // When playback ends without tearing down the dialog (e.g. autoplay
+            // disabled with a next episode queued), restore the backdrop
+            const dlg = this._videoDialog;
+            const backdropUrl = this._currentPlayOptions?.backdropUrl;
+            if (dlg && backdropUrl) {
+                dlg.style.backgroundImage = `url('${backdropUrl}')`;
+            }
+
+            // The player is not destroyed when playback ends with a next item
+            // queued (e.g. autoplay disabled), so removeMediaDialog() never runs.
+            // Re-enable page scrolling here; createMediaElement() disables it
+            // again when the next item starts.
+            document.body.classList.remove('hide-scroll');
+
             this.events.trigger(this, 'stopped', [stopInfo]);
 
             this._currentTime = null;
             this._currentSrc = null;
             this._currentPlayOptions = null;
+
+            // Still there after 'stopped': the player was kept. Jellyfin Web does not
+            // stop it when the user leaves the player screen, as nothing is playing.
+            if (this._videoDialog) {
+                document.addEventListener('viewshow', this.onViewShowAfterEnd);
+            }
         }
 
         stop(destroyPlayer) {
@@ -499,6 +535,15 @@
 
         removeMediaDialog() {
             window.api.player.stop();
+            this.closeVideoLayer();
+        }
+
+        /**
+         * Removes the video layer without stopping mpv, which may be playing music by now.
+         * @private
+         */
+        closeVideoLayer() {
+            document.removeEventListener('viewshow', this.onViewShowAfterEnd);
 
             window.api.player.setVideoRectangle(-1, 0, 0, 0);
 
@@ -523,6 +568,7 @@
             const player = window.api.player;
             this._hasConnection = false;
             this._waiting = false;
+            this.events.trigger(this, 'canplay');
             this._bufferedRanges = [];
             player.playing.disconnect(this.onPlaying);
             player.positionUpdate.disconnect(this.onTimeUpdate);

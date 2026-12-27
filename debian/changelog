@@ -1,3 +1,13 @@
+jellyfin-desktop (2.5.1-1) unstable; urgency=medium
+
+  * From upstream: no black screen and locked scrolling after an episode ends
+    with autoplay off, scale 4K down when HEVC is forced to be converted,
+    music no longer keeps the screen awake, hide the loading spinner of
+    Jellyfin Web 13 after buffering
+  * Remove the episode's artwork when the player screen is left
+
+ -- Jellyfin Desktop fork <noreply@github.com>  Sun, 27 Dec 2026 19:00:00 +0000
+
 jellyfin-desktop (2.5.0-1) unstable; urgency=medium
 
   * From upstream: remember the window size, keep fullscreen when the app is

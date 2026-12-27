@@ -2,7 +2,7 @@
 docs/releases/<tag>.md (the release workflow reads that file), set the
 version in the first line, and fill in "What was tested". -->
 
-Jellyfin Desktop NEXT from the [AlexStapleton/jellyfin-desktop](https://github.com/AlexStapleton/jellyfin-desktop) fork. This is the fork's own build, not an official release of the Jellyfin project. It is [v2.5.0](https://github.com/AlexStapleton/jellyfin-desktop/releases/tag/v2.5.0) plus the changes below.
+Jellyfin Desktop NEXT from the [AlexStapleton/jellyfin-desktop](https://github.com/AlexStapleton/jellyfin-desktop) fork. This is the fork's own build, not an official release of the Jellyfin project. It is [v2.5.1](https://github.com/AlexStapleton/jellyfin-desktop/releases/tag/v2.5.1) plus the changes below.
 
 ## Changes
 
