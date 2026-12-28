@@ -238,6 +238,17 @@ if(MSVC)
   target_link_libraries(${MAIN_TARGET} PRIVATE delayimp.lib)
   target_link_options(${MAIN_TARGET} PRIVATE /DELAYLOAD:libmpv-2.dll)
 endif()
+
+# Keep a PipeWire bug from freezing the app at start-up (see the file). It only
+# works from the executable, and only when the executable exports the functions.
+if(PIPEWIRE_FOUND)
+  target_sources(${MAIN_TARGET} PRIVATE player/PipeWireStopGuard.cpp)
+  target_include_directories(${MAIN_TARGET} SYSTEM PRIVATE ${PIPEWIRE_INCLUDE_DIRS})
+  target_link_libraries(${MAIN_TARGET} PRIVATE ${CMAKE_DL_LIBS})
+  target_link_options(${MAIN_TARGET} PRIVATE
+    LINKER:--export-dynamic-symbol=pw_thread_loop_start
+    LINKER:--export-dynamic-symbol=pw_thread_loop_stop)
+endif()
 install(TARGETS ${MAIN_TARGET} DESTINATION ${INSTALL_BIN_DIR})
 
 set(EXE "${MAIN_NAME}.app")
