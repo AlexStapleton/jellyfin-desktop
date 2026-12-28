@@ -6,7 +6,7 @@ Jellyfin Desktop NEXT from the [AlexStapleton/jellyfin-desktop](https://github.c
 
 ## Changes
 
-- None yet.
+- **Linux: the app no longer freezes at start-up** when the PipeWire audio system is installed but not running. It happened now and then with PipeWire 1.6.0 to 1.6.11, because of a bug in PipeWire.
 
 ## Known issues
 

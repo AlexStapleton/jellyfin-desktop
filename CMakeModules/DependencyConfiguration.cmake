@@ -1,5 +1,13 @@
 find_package(PkgConfig)
 
+# Only the headers, for src/player/PipeWireStopGuard.cpp.
+if(UNIX AND NOT APPLE AND PkgConfig_FOUND)
+  pkg_check_modules(PIPEWIRE libpipewire-0.3)
+  if(NOT PIPEWIRE_FOUND)
+    message(WARNING "libpipewire-0.3 headers not found: with PipeWire 1.6.0 to 1.6.11 installed but not running, the app can freeze at start-up")
+  endif()
+endif()
+
 include(FetchDependencies)
 
 if(DEPENDENCY_TOKEN)
