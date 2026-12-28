@@ -17,7 +17,7 @@
 
 set -euo pipefail
 
-ALL_SCENARIOS=(connect sso reset updates loadfail windowsize raise webflags)
+ALL_SCENARIOS=(connect sso bridge reset updates loadfail windowsize raise webflags)
 
 APP="${1:?usage: connect_smoke.sh <path-to-jellyfin-desktop> [scenario...]}"
 shift
@@ -276,6 +276,29 @@ scenario_sso() {
   wait_for_log "SMOKE-IDP-LOADED"
   wait_for_log "SMOKE-PAGE-LOADED ${SERVER_URL}sso/return?code=1"
   sleep 2
+  check_no_external_open
+  stop_app
+}
+
+# Only the server's pages reach the app's native objects and script. The server redirects to
+# another site, which keeps asking for them, also while the view goes back to the server and
+# when the user returns with Back. On the server they work each time, and still do after a
+# navigation to another site that never completes.
+scenario_bridge() {
+  local all="objects=cast,input,player,settings,system,window signals=yes"
+  new_config bridge "${SERVER_URL}#bridge"
+  : > "$BROWSER_LOG"
+  start_app "$WORK/bridge/app.log" --log-level debug
+  wait_for_log "SMOKE-BRIDGE begin $all"
+  wait_for_log "SMOKE-BRIDGE after-204 $all"
+  wait_for_log "SMOKE-BRIDGE other-site channel yes"
+  wait_for_log "SMOKE-BRIDGE return $all"
+  wait_for_log "SMOKE-BRIDGE back channel yes"
+  wait_for_log "SMOKE-BRIDGE done $all"
+  # Checked once everything ran: these lines report what the pages reached until they closed.
+  wait_for_log "SMOKE-BRIDGE other-site script=none objects=none"
+  wait_for_log "SMOKE-BRIDGE back script=none objects=none"
+  wait_for_log "SMOKE-BRIDGE frame script=none objects=none"
   check_no_external_open
   stop_app
 }

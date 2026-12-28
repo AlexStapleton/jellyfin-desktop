@@ -229,11 +229,18 @@ async function createApi() {
         document.addEventListener('DOMContentLoaded', resolve);
     });
 
-    const channel = await new Promise((resolve) => {
-        /*global QWebChannel */
-        new QWebChannel(window.qt.webChannelTransport, resolve);
-    });
-    return channel.objects;
+    // The app connects its objects just after this page replaced one on another site
+    // (coming back from a sign-in page), so ask again until they are there.
+    for (;;) {
+        const channel = await new Promise((resolve) => {
+            /*global QWebChannel */
+            new QWebChannel(window.qt.webChannelTransport, resolve);
+        });
+        if (channel.objects.system) {
+            return channel.objects;
+        }
+        await new Promise((resolve) => setTimeout(resolve, 20));
+    }
 }
 
 let rawSettings = {};

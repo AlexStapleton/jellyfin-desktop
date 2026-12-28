@@ -10,6 +10,8 @@ on stdout once it accepts connections. Every request is logged to stderr as
 - GET /System/Info/Public answers the JSON the app's connectivity check needs.
 - /sso/start redirects to /idp-login on "localhost" (another origin), whose page
   sends the browser back to 127.0.0.1 with window.location, like an SSO login.
+- /bridge/... is the bridge scenario: /bridge/start redirects to a page on another
+  origin that keeps trying to reach the app's native objects, then goes back.
 - Any other GET or HEAD answers a small HTML page whose script logs
   "SMOKE-PAGE-LOADED <location.href>" with console.log; the app writes the
   page's console output to its log (SystemComponent::jsLog).
@@ -18,6 +20,80 @@ on stdout once it accepts connections. Every request is logged to stderr as
 import http.server
 import json
 import sys
+import time
+
+# The bridge scenario. askChannel() asks the web channel for its objects directly, as a
+# hostile page would, without the app's script. globals() lists what that script left.
+BRIDGE_JS = """
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const globals = () => ["NativeShell", "jmpInfo", "api", "apiPromise"]
+  .filter((n) => window[n] !== undefined).join(",") || "none";
+function askChannel(seen) {
+  const transport = window.qt && window.qt.webChannelTransport;
+  if (!transport) return false;
+  transport.onmessage = (message) => {
+    const answer = JSON.parse(message.data);
+    if (answer.type === 10 && answer.data) Object.keys(answer.data).forEach((n) => seen.add(n));
+  };
+  transport.send(JSON.stringify({ type: 3, id: 1 }));  // QWebChannel's init message
+  return true;
+}
+const names = (seen) => [...seen].sort().join(",") || "none";
+"""
+
+# On the other site: ask all the time, also while the view is already on its way back to the
+# server (which answers slowly), and again when the user comes back here with Back.
+BRIDGE_OTHER_PAGE = """<!doctype html>
+<html><body><h1>Another site</h1><iframe src="http://127.0.0.1:PORT/bridge/frame"></iframe>
+<script>JS
+const seen = new Set();
+const visit = location.hash === "#again" ? "back" : "other-site";
+console.log("SMOKE-BRIDGE " + visit + " channel " + (askChannel(seen) ? "yes" : "no"));
+setInterval(() => askChannel(seen), 20);
+setTimeout(() => {
+  history.replaceState(null, "", "#again");
+  window.location = "http://127.0.0.1:PORT/bridge/" + (visit === "back" ? "done" : "return");
+  setTimeout(() => console.log("SMOKE-BRIDGE " + visit + " script=" + globals() + " objects=" + names(seen)), 1000);
+}, 1000);
+</script></body></html>
+"""
+
+# A page of the server inside a frame of the other site.
+BRIDGE_FRAME_PAGE = """<!doctype html>
+<html><body><script>JS
+const seen = new Set();
+askChannel(seen);
+setTimeout(() => console.log("SMOKE-BRIDGE frame script=" + globals() + " objects=" + names(seen)), 500);
+</script></body></html>
+"""
+
+# On the server: the app's script works, and still does after a navigation to another site
+# that never happens (HTTP 204). Calls and signals are checked with a setting.
+BRIDGE_SERVER_PAGE = """<!doctype html>
+<html><body><h1>Server</h1>
+<script>JS
+const step = location.pathname.split("/").pop();
+async function works() {
+  const objects = ["cast", "input", "player", "settings", "system", "window"].filter((n) => window.api[n]);
+  const signal = new Promise((resolve) => window.api.settings.sectionValueUpdate.connect(() => resolve("yes")));
+  const value = await new Promise((resolve) => window.api.settings.value("main", "allowBrowserZoom", resolve));
+  window.api.settings.setValue("main", "allowBrowserZoom", !value, () => {});
+  return "objects=" + objects.join(",") + " signals=" + await Promise.race([signal, sleep(3000).then(() => "no")]);
+}
+(async () => {
+  await window.initCompleted;
+  console.log("SMOKE-BRIDGE " + step + " " + await works());
+  if (step === "begin") {
+    window.location = "/bridge/cancel";
+    await sleep(1000);
+    console.log("SMOKE-BRIDGE after-204 " + await Promise.race([works(), sleep(5000).then(() => "no answer")]));
+    window.location = "/bridge/start";
+  } else if (step === "return") {
+    history.back();
+  }
+})();
+</script></body></html>
+"""
 
 PAGE = b"""<!doctype html>
 <html>
@@ -29,6 +105,9 @@ console.log("SMOKE-PAGE-LOADED " + location.href);
 // Scenario hooks, chosen by the saved server URL's fragment.
 if (location.hash === "#sso") {
   setTimeout(() => { window.location = "/sso/start"; }, 500);
+}
+if (location.hash === "#bridge") {
+  setTimeout(() => { window.location = "/bridge/begin"; }, 500);
 }
 if (location.hash === "#reset" && !sessionStorage.getItem("smoke-reset")) {
   sessionStorage.setItem("smoke-reset", "1");
@@ -156,6 +235,22 @@ class Handler(http.server.BaseHTTPRequestHandler):
             # The identity provider sends the user back with a script, which
             # Chromium reports as a clicked link.
             self._send(IDP_PAGE.replace(b"PORT", str(port).encode()), "text/html; charset=utf-8")
+        elif path in ("/bridge/start", "/bridge/cancel"):
+            other = "other" if path == "/bridge/start" else "no-content"
+            self.send_response(302)
+            self.send_header("Location", "http://localhost:%d/bridge/%s" % (port, other))
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+        elif path == "/bridge/no-content":
+            self.send_response(204)
+            self.end_headers()
+        elif path.startswith("/bridge/"):
+            page = {"/bridge/other": BRIDGE_OTHER_PAGE,
+                    "/bridge/frame": BRIDGE_FRAME_PAGE}.get(path, BRIDGE_SERVER_PAGE)
+            if path in ("/bridge/return", "/bridge/done"):
+                time.sleep(1.5)
+            page = page.replace("JS\n", BRIDGE_JS, 1).replace("PORT", str(port))
+            self._send(page.encode(), "text/html; charset=utf-8")
         elif path == "/loadfail":
             # Close without an answer: Chromium reports ERR_EMPTY_RESPONSE.
             self.close_connection = True
