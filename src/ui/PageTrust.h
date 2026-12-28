@@ -26,6 +26,10 @@ public:
 
   explicit PageTrust(QObject* parent = nullptr) : ComponentBase(parent) {}
 
+  // The page the app starts with. A web address set in the config (path.startupurl_desktop)
+  // instead of the bundled chooser counts as the user's server.
+  Q_INVOKABLE void setStartPage(const QUrl& url);
+
   // Call for every navigation of the main frame, before it is accepted. The place the bundled
   // server chooser goes to is the user's server.
   Q_INVOKABLE void navigationRequested(const QUrl& target, const QUrl& current, bool isRedirect);

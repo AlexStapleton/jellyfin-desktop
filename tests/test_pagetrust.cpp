@@ -106,6 +106,16 @@ private slots:
     QCOMPARE(trust.serverOrigin(), origin);
   }
 
+  void testStartPage()
+  {
+    PageTrust trust;
+    trust.setStartPage(Chooser);
+    QVERIFY(trust.serverOrigin().isEmpty());
+    trust.setStartPage(QUrl("http://localhost:8080/index.html"));
+    QVERIFY(trust.isTrusted(QUrl("http://localhost:8080/#/home")));
+    QVERIFY(!trust.isTrusted(QUrl("http://localhost:9000/")));
+  }
+
   void testLinks()
   {
     PageTrust trust;

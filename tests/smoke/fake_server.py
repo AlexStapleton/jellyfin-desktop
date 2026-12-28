@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Minimal stand-in for a Jellyfin server, for the desktop app's smoke tests.
 
-Usage: fake_server.py <port>
+Usage: fake_server.py <port> [<certificate and key file>]
+
+With a certificate, also listens with HTTPS and prints "LISTENING-TLS <port>".
 
 Listens on 127.0.0.1 (port 0 picks a free one) and prints "LISTENING <port>"
 on stdout once it accepts connections. Every request is logged to stderr as
@@ -19,7 +21,9 @@ on stdout once it accepts connections. Every request is logged to stderr as
 
 import http.server
 import json
+import ssl
 import sys
+import threading
 import time
 
 # The bridge scenario. askChannel() asks the web channel for its objects directly, as a
@@ -105,6 +109,14 @@ console.log("SMOKE-PAGE-LOADED " + location.href);
 // Scenario hooks, chosen by the saved server URL's fragment.
 if (location.hash === "#sso") {
   setTimeout(() => { window.location = "/sso/start"; }, 500);
+}
+if (location.hash.startsWith("#insecure=")) {
+  // A page from HTTPS asks for a script over HTTP, which must not run.
+  const script = document.createElement("script");
+  script.src = location.hash.slice(10) + "insecure.js";
+  script.onload = () => console.log("SMOKE-INSECURE-DONE loaded");
+  script.onerror = () => console.log("SMOKE-INSECURE-DONE refused");
+  document.head.appendChild(script);
 }
 if (location.hash === "#bridge") {
   setTimeout(() => { window.location = "/bridge/begin"; }, 500);
@@ -251,6 +263,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 time.sleep(1.5)
             page = page.replace("JS\n", BRIDGE_JS, 1).replace("PORT", str(port))
             self._send(page.encode(), "text/html; charset=utf-8")
+        elif path == "/insecure.js":
+            self._send(b'console.log("SMOKE-INSECURE-RAN");', "text/javascript")
         elif path == "/loadfail":
             # Close without an answer: Chromium reports ERR_EMPTY_RESPONSE.
             self.close_connection = True
@@ -264,9 +278,16 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
 
 def main():
-    if len(sys.argv) != 2:
-        sys.exit("usage: fake_server.py <port>")
+    if len(sys.argv) not in (2, 3):
+        sys.exit("usage: fake_server.py <port> [<certificate and key file>]")
     server = http.server.ThreadingHTTPServer(("127.0.0.1", int(sys.argv[1])), Handler)
+    if len(sys.argv) == 3:
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context.load_cert_chain(sys.argv[2])
+        secure = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        secure.socket = context.wrap_socket(secure.socket, server_side=True)
+        threading.Thread(target=secure.serve_forever, daemon=True).start()
+        print("LISTENING-TLS %d" % secure.server_address[1], flush=True)
     print("LISTENING %d" % server.server_address[1], flush=True)
     server.serve_forever()
 

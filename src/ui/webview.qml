@@ -32,7 +32,9 @@ Window
 
   Component.onCompleted: {
     if (components && components.settings) {
-      webUrl = components.settings.getWebClientUrl(webDesktopMode)
+      var startPage = components.settings.getWebClientUrl(webDesktopMode)
+      components.pageTrust.setStartPage(startPage)
+      webUrl = startPage
     }
   }
 
@@ -264,7 +266,9 @@ Window
     settings.errorPageEnabled: false
     settings.localContentCanAccessRemoteUrls: true
     settings.localContentCanAccessFileUrls: true
-    settings.allowRunningInsecureContent: true
+    // A page loaded over HTTPS may not load scripts or data over HTTP, as in a browser. A
+    // server used over HTTP is not affected, and mpv loads the videos itself.
+    settings.allowRunningInsecureContent: false
     settings.playbackRequiresUserGesture: false
     // Lets the page write to the clipboard after a click ("Copy Stream URL"). Without it
     // Chromium asks for a permission nobody answers and the copy hangs without a message.

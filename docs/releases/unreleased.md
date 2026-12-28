@@ -6,7 +6,10 @@ Jellyfin Desktop NEXT from the [AlexStapleton/jellyfin-desktop](https://github.c
 
 ## Changes
 
-- None yet.
+Security, done by this fork:
+
+- **Only your server can use the app's controls.** Every page in the window could control playback, change settings and use the other functions the app gives to Jellyfin. If your server sent the window to another site, for example to sign in, that site could too. Now only your server and the pages that come with the app can. Signing in through another site still works.
+- **A server used over HTTPS cannot load scripts or data over unencrypted HTTP any more**, as in a browser. Servers used over plain HTTP work as before.
 
 ## Known issues
 

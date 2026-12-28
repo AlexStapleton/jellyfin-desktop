@@ -25,6 +25,13 @@ bool PageTrust::isBundledPage(const QUrl& url)
 }
 
 ///////////////////////////////////////////////////////////////////////////////////////////////////
+void PageTrust::setStartPage(const QUrl& url)
+{
+  if (!isBundledPage(url))
+    setServerOrigin(originOf(url));
+}
+
+///////////////////////////////////////////////////////////////////////////////////////////////////
 void PageTrust::navigationRequested(const QUrl& target, const QUrl& current, bool isRedirect)
 {
   if (!isBundledPage(current))

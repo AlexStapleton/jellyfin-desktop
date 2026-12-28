@@ -5,7 +5,7 @@
 # Usage: connect_smoke.sh <path-to-jellyfin-desktop> [scenario...]
 #
 # Runs every scenario when none is named. Needs an X display (run it under
-# `xvfb-run -a`) and python3. Environment:
+# `xvfb-run -a`), python3 and openssl. Environment:
 #   SMOKE_TIMEOUT  seconds to wait for each expected log line (default 60)
 #   SMOKE_PORT     port for the fake server (default 0: pick a free one)
 #   SMOKE_KEEP=1   keep the work directory (logs, config) afterwards
@@ -17,7 +17,7 @@
 
 set -euo pipefail
 
-ALL_SCENARIOS=(connect sso bridge reset updates loadfail windowsize raise webflags)
+ALL_SCENARIOS=(connect sso bridge insecure reset updates loadfail windowsize raise webflags)
 
 APP="${1:?usage: connect_smoke.sh <path-to-jellyfin-desktop> [scenario...]}"
 shift
@@ -111,9 +111,13 @@ log() { echo "[smoke] $*"; }
 # --- fake server -------------------------------------------------------------
 
 SERVER_URL=""
+SERVER_TLS_URL=""
 start_server() {
   local i port=""
-  setsid python3 -I "$HERE/fake_server.py" "${SMOKE_PORT:-0}" \
+  openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj /CN=localhost \
+    -keyout "$WORK/key.pem" -out "$WORK/cert.pem" 2> /dev/null
+  cat "$WORK/key.pem" "$WORK/cert.pem" > "$WORK/tls.pem"
+  setsid python3 -I "$HERE/fake_server.py" "${SMOKE_PORT:-0}" "$WORK/tls.pem" \
     > "$WORK/server.out" 2> "$WORK/server.log" &
   SERVER_PID=$!
   for ((i = 0; i < 40; i++)); do
@@ -128,6 +132,7 @@ start_server() {
     return 1
   fi
   SERVER_URL="http://127.0.0.1:$port/"
+  SERVER_TLS_URL="https://127.0.0.1:$(sed -n 's/^LISTENING-TLS \([0-9]*\)$/\1/p' "$WORK/server.out")/"
   log "fake server at $SERVER_URL"
 }
 
@@ -300,6 +305,24 @@ scenario_bridge() {
   wait_for_log "SMOKE-BRIDGE back script=none objects=none"
   wait_for_log "SMOKE-BRIDGE frame script=none objects=none"
   check_no_external_open
+  stop_app
+}
+
+# A page loaded over HTTPS may not run a script that comes over HTTP. Chromium trusts HTTP on
+# this computer, so the script's address needs another name.
+scenario_insecure() {
+  local port="${SERVER_URL##*:}"
+  new_config insecure "${SERVER_TLS_URL}#insecure=http://insecure.test:${port%/}/"
+  set_main '{"ignoreSSLErrors": true}'   # the test certificate is self-signed
+  : > "$BROWSER_LOG"
+  export QTWEBENGINE_CHROMIUM_FLAGS="$QTWEBENGINE_CHROMIUM_FLAGS --host-resolver-rules=\"MAP insecure.test 127.0.0.1\""
+  start_app "$WORK/insecure/app.log" --log-level debug
+  wait_for_log "SMOKE-PAGE-LOADED $SERVER_TLS_URL"
+  wait_for_log "SMOKE-INSECURE-DONE refused"
+  if app_logs | grep "SMOKE-INSECURE-RAN" > /dev/null; then
+    log "FAIL: the script from HTTP ran"
+    return 1
+  fi
   stop_app
 }
 
