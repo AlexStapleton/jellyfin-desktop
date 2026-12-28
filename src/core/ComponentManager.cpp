@@ -13,6 +13,7 @@
 #include "settings/SettingsComponent.h"
 #include "taskbar/TaskbarComponent.h"
 #include "cast/CastComponent.h"
+#include "ui/PageTrust.h"
 #include "ui/WindowManager.h"
 #ifdef LINUX_DBUS
 #include "mpris/MprisComponent.h"
@@ -65,6 +66,7 @@ void ComponentManager::initialize()
   registerComponent(&TaskbarComponent::Get());
   registerComponent(&CastComponent::Get());
   registerComponent(&WindowManager::Get());
+  registerComponent(&PageTrust::Get());
 #ifdef LINUX_DBUS
   registerComponent(&MprisComponent::Get());
 #endif

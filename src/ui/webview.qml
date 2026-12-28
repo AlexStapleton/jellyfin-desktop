@@ -32,7 +32,9 @@ Window
 
   Component.onCompleted: {
     if (components && components.settings) {
-      webUrl = components.settings.getWebClientUrl(webDesktopMode)
+      var startPage = components.settings.getWebClientUrl(webDesktopMode)
+      components.pageTrust.setStartPage(startPage)
+      webUrl = startPage
     }
   }
 
@@ -205,9 +207,19 @@ Window
     onTriggered: web.zoomFactor = 1.0
   }
 
+  // The native objects pages may use. Only connected to the view while it shows a
+  // trusted page (PageTrust.h); other pages get the empty channel below.
   WebChannel
   {
     id: webChannelObject
+  }
+
+  // Nothing is registered here. A view without any channel would not do: a page then
+  // has no transport (qt.webChannelTransport) when its first scripts run, so the
+  // server's page could not connect.
+  WebChannel
+  {
+    id: emptyWebChannel
   }
 
   Binding
@@ -250,11 +262,13 @@ Window
     // or resumsing from suspend (linux/{x11/wayland}, possibly others).
     layer.enabled: true
 
-    webChannel: webChannelObject
+    webChannel: webChannelObject   // the first page is bundled; see connectNativeObjects
     settings.errorPageEnabled: false
     settings.localContentCanAccessRemoteUrls: true
     settings.localContentCanAccessFileUrls: true
-    settings.allowRunningInsecureContent: true
+    // A page loaded over HTTPS may not load scripts or data over HTTP, as in a browser. A
+    // server used over HTTP is not affected, and mpv loads the videos itself.
+    settings.allowRunningInsecureContent: false
     settings.playbackRequiresUserGesture: false
     // Lets the page write to the clipboard after a click ("Copy Stream URL"). Without it
     // Chromium asks for a permission nobody answers and the copy hangs without a message.
@@ -274,14 +288,49 @@ Window
       forceActiveFocus()
       mainWindow.reloadWebClient.connect(reload)
 
+      updateNativeShell()
+    }
+
+    // Puts the native shell script into trusted pages only.
+    function updateNativeShell()
+    {
       var nativeshell =
       {
-        sourceCode: components.system.getNativeShellScript(),
+        sourceCode: components.pageTrust.userScriptHeader() + components.system.getNativeShellScript(),
         injectionPoint: WebEngineScript.DocumentCreation,
         worldId: WebEngineScript.MainWorld
       }
 
       web.profile.userScripts.collection = [ nativeshell ];
+    }
+
+    Connections
+    {
+      target: components.pageTrust
+      function onServerOriginChanged() { web.updateNativeShell() }
+    }
+
+    // Connects the native objects to trusted pages only. The rules are not the same in both
+    // directions, because the old page keeps running until the new one is in place, and Qt
+    // reports the new URL only after the new page's first messages:
+    // - Going to another site disconnects them at once, in onNavigationRequested.
+    // - Going to a trusted page connects them when it is in place. The native shell script
+    //   waits for that (createApi in nativeshell.js).
+    function connectNativeObjects(connect)
+    {
+      var channel = connect ? webChannelObject : emptyWebChannel;
+      if (web.webChannel === channel)
+        return;
+      console.log(connect ? "Native objects connected to the page" : "Native objects disconnected from the page");
+      web.webChannel = channel;
+    }
+
+    onUrlChanged:
+    {
+      if (!components.pageTrust.isTrusted(web.url))
+        connectNativeObjects(false);
+      else if (web.loading)   // else the app only asked for this URL: the old page is still there
+        connectNativeObjects(true);
     }
 
     // The cross-origin navigation from the bundled find-webclient page to the server web
@@ -309,6 +358,9 @@ Window
       // it take a few moments for the webview to render
       // after it has loaded.
       //
+      if (loadingInfo.status != WebEngineView.LoadStartedStatus)
+        connectNativeObjects(components.pageTrust.isTrusted(web.url));
+
       if (loadingInfo.status == WebEngineView.LoadStartedStatus)
       {
         console.log("WebEngineLoadRequest starting: " + loadingInfo.url);
@@ -332,52 +384,28 @@ Window
       }
     }
 
-    // scheme://host:port of a URL, lower-cased, or the whole URL if it has none.
-    function originOf(url)
-    {
-      var text = String(url);
-      var match = text.match(/^([a-z][a-z0-9+.-]*:\/\/[^\/?#]*)/i);
-      return match ? match[1].toLowerCase() : text;
-    }
-
-    // Every page shown in this view gets the native bridge. A link in server content
-    // (an item's homepage, an overview) must not take the view to another site, so
-    // clicked links to a different origin open in the system browser instead.
-    //
-    // Chromium reports a script navigation (window.location = ...) as a clicked link too.
-    // The bundled server chooser (qrc:) moves to the server that way, so pages bundled with
-    // the app are exempt: their only navigation is to the server the user chose.
-    function isBundledPage(url)
-    {
-      return String(url).toLowerCase().indexOf("qrc:") === 0;
-    }
-
-    //
-    // The origin the bundled page moved to is the user's server. Moving back to it always
-    // stays in the window: a sign-in page (SSO identity provider) on another site sends
-    // the user back to the server with a script, which Chromium also reports as a link.
-    property string serverOrigin: ""
-
-    function opensInSystemBrowser(navigationType, isMainFrame, targetUrl, currentUrl)
-    {
-      return isMainFrame &&
-             navigationType === WebEngineNavigationRequest.LinkClickedNavigation &&
-             !isBundledPage(currentUrl) &&
-             originOf(targetUrl) !== originOf(currentUrl) &&
-             originOf(targetUrl) !== serverOrigin;
-    }
-
+    // A link in server content (an item's homepage, an overview) must not take the view to
+    // another site, so clicked links to a different origin open in the system browser instead.
+    // The server itself can redirect the view to another site, for example to sign in (SSO).
+    // That page stays in the window without access to the app.
     onNavigationRequested: function(request)
     {
-      if (request.isMainFrame && isBundledPage(web.url) && !isBundledPage(request.url))
-        serverOrigin = originOf(request.url);
-
-      if (opensInSystemBrowser(request.navigationType, request.isMainFrame, request.url, web.url))
+      if (request.isMainFrame)
       {
-        console.log("Opening link to another site in the system browser");
-        request.reject();
-        components.system.openExternalUrl(String(request.url));
-        return;
+        components.pageTrust.navigationRequested(request.url, web.url,
+            request.navigationType === WebEngineNavigationRequest.RedirectNavigation);
+
+        if (request.navigationType === WebEngineNavigationRequest.LinkClickedNavigation &&
+            components.pageTrust.linkOpensInSystemBrowser(request.url, web.url))
+        {
+          console.log("Opening link to another site in the system browser");
+          request.reject();
+          components.system.openExternalUrl(String(request.url));
+          return;
+        }
+
+        if (!components.pageTrust.isTrusted(request.url))
+          connectNativeObjects(false);
       }
       request.accept();
     }
@@ -538,7 +566,7 @@ Window
     }
   }
 
-  property QtObject webChannel: web.webChannel
+  property QtObject webChannel: webChannelObject
 
   Labs.SystemTrayIcon {
     visible: showSystemTrayIcon

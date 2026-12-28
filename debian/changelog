@@ -1,3 +1,12 @@
+jellyfin-desktop (2.6.0-1) unstable; urgency=medium
+
+  * Only the user's server and the bundled pages can use the app's native
+    objects and script
+  * Pages loaded over HTTPS cannot load scripts or data over HTTP
+  * Keep a PipeWire bug from freezing the app at start-up
+
+ -- Jellyfin Desktop fork <noreply@github.com>  Mon, 28 Dec 2026 06:00:00 +0000
+
 jellyfin-desktop (2.5.1-1) unstable; urgency=medium
 
   * From upstream: no black screen and locked scrolling after an episode ends

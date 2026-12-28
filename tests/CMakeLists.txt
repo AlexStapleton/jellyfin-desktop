@@ -45,6 +45,11 @@ target_link_libraries(test_powercomponent jmp_core Qt6::Test)
 target_include_directories(test_powercomponent PRIVATE ${TEST_INCLUDE_DIRS})
 add_test(NAME test_powercomponent COMMAND test_powercomponent)
 
+add_executable(test_pagetrust test_pagetrust.cpp)
+target_link_libraries(test_pagetrust jmp_core Qt6::Test)
+target_include_directories(test_pagetrust PRIVATE ${TEST_INCLUDE_DIRS})
+add_test(NAME test_pagetrust COMMAND test_pagetrust)
+
 add_executable(test_cast test_cast.cpp fake_cast_identity.h)
 target_link_libraries(test_cast jmp_core Qt6::Test)
 target_include_directories(test_cast PRIVATE ${TEST_INCLUDE_DIRS})
