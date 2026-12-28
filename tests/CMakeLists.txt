@@ -65,6 +65,17 @@ if(LINUX_DBUS)
   add_test(NAME test_mpris COMMAND test_mpris)
 endif()
 
+# The workaround for PipeWire's stop deadlock, and that the app exports it.
+if(PIPEWIRE_FOUND)
+  add_executable(test_pipewirestopguard test_pipewirestopguard.cpp
+                 ${CMAKE_SOURCE_DIR}/src/player/PipeWireStopGuard.cpp)
+  target_include_directories(test_pipewirestopguard SYSTEM PRIVATE ${PIPEWIRE_INCLUDE_DIRS})
+  target_link_libraries(test_pipewirestopguard ${PIPEWIRE_LINK_LIBRARIES} ${CMAKE_DL_LIBS} Threads::Threads)
+  add_test(NAME test_pipewirestopguard COMMAND test_pipewirestopguard)
+  add_test(NAME pipewire_guard_exported
+    COMMAND sh -c "\"$1\" -D \"$2\" | grep -q ' T pw_thread_loop_stop$'" sh ${CMAKE_NM} $<TARGET_FILE:${MAIN_TARGET}>)
+endif()
+
 # The web-side plugins, with stubbed native and Jellyfin Web objects. Need
 # Node.js; skipped when it is missing.
 # The Chromecast player (native/desktopCastPlayer.js).
